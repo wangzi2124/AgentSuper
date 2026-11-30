@@ -145,9 +145,15 @@ export function listEntries(
   return apiRequest(`${BASE}${query(filters, { view: 'entries', offset, limit, order })}`)
 }
 
-// 最近的系统异常节点（ERROR + CRITICAL）
-export function fetchSystemErrors(limit = 20): Promise<Paged<ChainLogEntry>> {
-  return apiRequest(`${BASE}/system-errors?limit=${limit}`)
+export interface SystemErrorQuery {
+  keyword?: string
+  offset?: number
+  limit?: number
+}
+
+// 系统异常节点（ERROR + CRITICAL）：分页 + 关键字查询
+export function fetchSystemErrors(params: SystemErrorQuery = {}): Promise<Paged<ChainLogEntry>> {
+  return apiRequest(`${BASE}/system-errors${query({}, { ...params, limit: params.limit ?? 20 })}`)
 }
 
 // 单条链路时间线

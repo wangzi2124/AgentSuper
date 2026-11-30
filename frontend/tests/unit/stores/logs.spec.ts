@@ -70,7 +70,7 @@ describe('logs store', () => {
     expect(store.total).toBe(1)
     expect(store.stats?.by_level.ERROR).toBe(1)
     expect(store.options?.components).toEqual(['supervisor'])
-    expect(mocks.fetchSystemErrors).toHaveBeenCalledWith(20)
+    expect(mocks.fetchSystemErrors).toHaveBeenCalledWith({ keyword: '', offset: 0, limit: 20 })
   })
 
   it('loadSystemErrors 保存系统错误并暴露加载失败', async () => {
@@ -89,6 +89,22 @@ describe('logs store', () => {
     await store.loadSystemErrors()
     expect(store.systemErrors).toEqual([])
     expect(store.systemErrorError).toBe('boom')
+  })
+
+  it('系统错误查询与分页参数下推到 API', async () => {
+    const store = useLogsStore()
+    mocks.fetchSystemErrors.mockResolvedValue({ entries: [], total: 45, offset: 0, limit: 20 })
+
+    await store.searchSystemErrors('timeout')
+    expect(mocks.fetchSystemErrors).toHaveBeenLastCalledWith({ keyword: 'timeout', offset: 0, limit: 20 })
+    expect(store.systemErrorTotal).toBe(45)
+    expect(store.systemErrorPageCount).toBe(3)
+
+    await store.nextSystemError()
+    expect(mocks.fetchSystemErrors).toHaveBeenLastCalledWith({ keyword: 'timeout', offset: 20, limit: 20 })
+
+    await store.changeSystemErrorLimit(50)
+    expect(mocks.fetchSystemErrors).toHaveBeenLastCalledWith({ keyword: 'timeout', offset: 0, limit: 50 })
   })
 
   it('setFilter 合并筛选条件、回第一页并同步刷新统计', async () => {

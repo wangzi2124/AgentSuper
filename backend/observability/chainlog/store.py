@@ -255,13 +255,14 @@ class ChainLogStore:
         order: str = "desc",
         offset: int = 0,
         limit: int = 50,
+        levels: tuple[str, ...] = (),
         user_id: str = "",
     ) -> dict:
         """按条件分页查询链路日志条目（默认按时间倒序，新→旧）。"""
         where, params = self._build_filters(
             trace_id=trace_id, session_id=session_id, level=level, stage=stage,
             component=component, agent_id=agent_id, keyword=keyword,
-            since=since, until=until, user_id=user_id,
+            since=since, until=until, levels=levels, user_id=user_id,
         )
         conn = _get_db()
         try:
@@ -577,6 +578,7 @@ class ChainLogStore:
         keyword: str,
         since: Optional[int],
         until: Optional[int],
+        levels: tuple[str, ...] = (),
         user_id: str = "",
     ) -> tuple[str, tuple]:
         """构造 WHERE 子句 + 参数（全部走占位符，值域白名单化）。
@@ -594,7 +596,14 @@ class ChainLogStore:
         if session_id:
             clauses.append("session_id = ?")
             params.append(session_id)
-        if level and level.upper() in LEVELS:
+        wanted_levels = tuple(
+            str(item).upper() for item in levels if str(item).upper() in LEVELS
+        )
+        if wanted_levels:
+            placeholders = ",".join("?" for _ in wanted_levels)
+            clauses.append(f"level IN ({placeholders})")
+            params.extend(wanted_levels)
+        elif level and level.upper() in LEVELS:
             clauses.append("level = ?")
             params.append(level.upper())
         if stage and stage in STAGES:

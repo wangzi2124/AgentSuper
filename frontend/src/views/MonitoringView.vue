@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import MetricGauge from '../components/MetricGauge.vue'
 import { fetchStats } from '../api/monitor'
 import type { MonitorStats } from '../types'
 
@@ -98,43 +99,51 @@ function sparkPoints(values: number[], width = 120, height = 32): string {
             </span>
           </div>
 
-          <div class="svc-grid">
-            <div class="svc-metric">
-              <div class="svc-metric-head">
-                <span>进程 CPU</span>
-                <strong class="svc-cpu-value">{{ pct(service.cpu_percent) }}</strong>
+          <div class="gauge-grid">
+            <MetricGauge
+              :value="service.cpu_percent"
+              label="进程 CPU"
+              :caption="`PID ${service.pid} · 已运行 ${uptime(service.uptime_seconds)}`"
+              accent="#31d2d2"
+            />
+            <MetricGauge
+              :value="service.memory_percent"
+              label="进程内存"
+              :caption="`RSS ${fmtBytes(service.memory_rss_bytes)} · VMS ${fmtBytes(service.memory_vms_bytes)}`"
+              accent="#4ade80"
+            />
+            <MetricGauge
+              :value="service.host_cpu_percent"
+              label="主机 CPU"
+              caption="宿主机逻辑核平均值"
+              accent="#f0a742"
+            />
+            <MetricGauge
+              :value="service.host_memory_percent"
+              label="主机内存"
+              :caption="`${fmtBytes(service.host_memory_used_bytes)} / ${fmtBytes(service.host_memory_total_bytes)}`"
+              accent="#f472b6"
+            />
+          </div>
+
+          <div class="trend-row">
+            <div class="trend-card">
+              <div class="trend-head">
+                <span>进程 CPU 趋势</span>
+                <strong>{{ pct(service.cpu_percent) }}</strong>
               </div>
-              <div class="svc-bar"><i :style="{ width: `${Math.min(service.cpu_percent, 100)}%` }"></i></div>
-              <svg class="svc-spark" viewBox="0 0 120 32" preserveAspectRatio="none">
+              <svg class="trend-svg" viewBox="0 0 120 32" preserveAspectRatio="none">
                 <polyline :points="sparkPoints(cpuHistory)" />
               </svg>
             </div>
-            <div class="svc-metric">
-              <div class="svc-metric-head">
-                <span>进程内存</span>
-                <strong class="svc-mem-value">{{ pct(service.memory_percent) }}</strong>
+            <div class="trend-card">
+              <div class="trend-head">
+                <span>进程内存趋势</span>
+                <strong>{{ pct(service.memory_percent) }}</strong>
               </div>
-              <div class="svc-bar"><i :style="{ width: `${Math.min(service.memory_percent, 100)}%` }"></i></div>
-              <svg class="svc-spark" viewBox="0 0 120 32" preserveAspectRatio="none">
+              <svg class="trend-svg" viewBox="0 0 120 32" preserveAspectRatio="none">
                 <polyline :points="sparkPoints(memHistory)" />
               </svg>
-              <div class="svc-sub">RSS {{ fmtBytes(service.memory_rss_bytes) }} · VMS {{ fmtBytes(service.memory_vms_bytes) }}</div>
-            </div>
-            <div class="svc-metric">
-              <div class="svc-metric-head">
-                <span>主机 CPU</span>
-                <strong>{{ pct(service.host_cpu_percent) }}</strong>
-              </div>
-              <div class="svc-bar"><i :style="{ width: `${Math.min(service.host_cpu_percent, 100)}%` }"></i></div>
-              <div class="svc-sub">宿主机逻辑核平均值</div>
-            </div>
-            <div class="svc-metric">
-              <div class="svc-metric-head">
-                <span>主机内存</span>
-                <strong>{{ pct(service.host_memory_percent) }}</strong>
-              </div>
-              <div class="svc-bar"><i :style="{ width: `${Math.min(service.host_memory_percent, 100)}%` }"></i></div>
-              <div class="svc-sub">{{ fmtBytes(service.host_memory_used_bytes) }} / {{ fmtBytes(service.host_memory_total_bytes) }}</div>
             </div>
           </div>
           <p v-if="!service.available" class="svc-warning">资源采样不可用，请确认后端已安装 psutil。</p>
@@ -173,18 +182,17 @@ function sparkPoints(values: number[], width = 120, height = 32): string {
 .svc-pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: var(--radius-pill, 999px); }
 .svc-pill-ok { color: #16a34a; background: rgba(34, 197, 94, 0.14); }
 .svc-pill-bad { color: #dc2626; background: rgba(239, 68, 68, 0.14); }
-.svc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
-.svc-metric {
-  padding: 14px;
+.gauge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.trend-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.trend-card {
+  padding: 10px 12px;
   border-radius: var(--radius, 12px);
   border: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
 }
-.svc-metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
-.svc-metric-head strong { font-size: 20px; font-variant-numeric: tabular-nums; color: var(--primary); }
-.svc-bar { height: 6px; margin-top: 10px; border-radius: 999px; background: var(--border); overflow: hidden; }
-.svc-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--primary), var(--accent)); }
-.svc-spark { width: 100%; height: 32px; margin-top: 10px; }
-.svc-spark polyline { fill: none; stroke: var(--primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.trend-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.trend-head strong { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--primary); }
+.trend-svg { width: 100%; height: 32px; margin-top: 8px; }
+.trend-svg polyline { fill: none; stroke: var(--primary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .svc-warning { margin: 14px 0 0; font-size: 12px; color: var(--danger); }
 </style>

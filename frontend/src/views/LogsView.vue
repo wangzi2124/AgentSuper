@@ -11,6 +11,9 @@ const store = useLogsStore()
 // 关键字搜索（本地受控，回车或点按钮提交）
 const keyword = ref(String(store.filters.keyword ?? ''))
 const sinceHours = ref(0)
+const systemErrorQuery = ref(String(store.systemErrorKeyword ?? ''))
+const systemErrorCollapsed = ref(false)
+const expandedSystemErrors = ref<Set<string>>(new Set())
 
 onMounted(async () => {
   if (store.total === 0 && store.traces.length === 0 && store.entries.length === 0) {
@@ -25,6 +28,21 @@ function applyKeyword() {
 function applySince() {
   const h = Number(sinceHours.value) || 0
   void store.setFilter('since', h > 0 ? Date.now() - h * 3600 * 1000 : undefined)
+}
+
+function applySystemErrorQuery() {
+  void store.searchSystemErrors(systemErrorQuery.value.trim())
+}
+
+function toggleSystemErrorCard() {
+  systemErrorCollapsed.value = !systemErrorCollapsed.value
+}
+
+function toggleSystemError(id: string) {
+  const next = new Set(expandedSystemErrors.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedSystemErrors.value = next
 }
 
 function levelOf(v: string): string {
@@ -147,10 +165,6 @@ async function onClearAll() {
   }
 }
 
-async function showSystemOnly() {
-  await store.setView('entries')
-  await store.setFilter('stage', 'system')
-}
 </script>
 
 <template>
@@ -227,17 +241,27 @@ async function showSystemOnly() {
       </div>
     </div>
 
-    <div class="card syserr-card">
+    <div class="card syserr-card" :class="{ collapsed: systemErrorCollapsed }">
       <div class="syserr-head">
         <div>
-          <h3>系统错误</h3>
-          <span>服务运行异常（ERROR / CRITICAL），完整堆栈已写入链路日志</span>
+          <button class="syserr-toggle" @click="toggleSystemErrorCard">
+            <span class="syserr-caret">{{ systemErrorCollapsed ? '▸' : '▾' }}</span>
+            <h3>系统错误</h3>
+          </button>
+          <span v-if="!systemErrorCollapsed">服务运行异常（ERROR / CRITICAL），点击一行展开详情</span>
+          <span v-else>共 {{ fmtNum(store.systemErrorTotal) }} 条 · 已折叠</span>
         </div>
-        <div class="syserr-actions">
-          <button class="btn btn-ghost" @click="store.loadSystemErrors()">刷新</button>
-          <button class="btn btn-ghost" @click="showSystemOnly">查看系统日志</button>
+        <div v-if="!systemErrorCollapsed" class="syserr-actions">
+          <input
+            v-model="systemErrorQuery"
+            class="f-input"
+            placeholder="搜索事件 / 消息 / 组件（回车）"
+            @keyup.enter="applySystemErrorQuery"
+          />
+          <button class="btn btn-ghost" @click="applySystemErrorQuery">查询</button>
         </div>
       </div>
+      <template v-if="!systemErrorCollapsed">
       <div v-if="store.systemErrorLoading" class="loading-wrap"><span class="spinner"></span></div>
       <p v-else-if="store.systemErrorError" class="empty-state" style="color:var(--danger)">{{ store.systemErrorError }}</p>
       <p v-else-if="!store.systemErrors.length" class="empty-state">暂无系统错误</p>
@@ -246,18 +270,34 @@ async function showSystemOnly() {
           v-for="e in store.systemErrors"
           :key="e.id"
           class="syserr-row"
-          @click="store.openTrace(e.trace_id)"
+          :class="{ open: expandedSystemErrors.has(e.id) }"
         >
-          <div class="syserr-line">
+          <div class="syserr-line" @click="toggleSystemError(e.id)">
+            <span class="syserr-caret">{{ expandedSystemErrors.has(e.id) ? '▾' : '▸' }}</span>
             <span class="lvl nowrap" :class="'lv-' + levelOf(e.level)">{{ levelLabel(e.level) }}</span>
             <span class="mono nowrap">{{ fmtTimeMs(e.ts) }}</span>
             <span class="mono syserr-event">{{ e.event }}</span>
             <span class="mono syserr-comp">{{ e.component }}</span>
             <span v-if="e.data?.session_id" class="mono dim nowrap">{{ String(e.data.session_id).slice(0, 12) }}</span>
+            <button class="syserr-trace" @click.stop="store.openTrace(e.trace_id)">查看链路</button>
           </div>
-          <pre class="syserr-message">{{ e.message }}</pre>
+          <div v-if="expandedSystemErrors.has(e.id)" class="syserr-detail">
+            <pre class="syserr-message">{{ e.message }}</pre>
+            <pre v-if="Object.keys(e.data || {}).length" class="syserr-data">{{ JSON.stringify(e.data, null, 2) }}</pre>
+          </div>
         </div>
       </div>
+      <div v-if="store.systemErrorTotal > 0" class="syserr-pager">
+        <span>共 {{ fmtNum(store.systemErrorTotal) }} 条 · 第 {{ store.systemErrorPage }}/{{ store.systemErrorPageCount }} 页</span>
+        <select class="f-select f-narrow" :value="store.systemErrorLimit" @change="store.changeSystemErrorLimit(Number(($event.target as HTMLSelectElement).value))">
+          <option :value="20">20 / 页</option>
+          <option :value="50">50 / 页</option>
+          <option :value="100">100 / 页</option>
+        </select>
+        <button class="btn btn-ghost" :disabled="!store.canPrevSystemError" @click="store.prevSystemError()">上一页</button>
+        <button class="btn btn-ghost" :disabled="!store.canNextSystemError" @click="store.nextSystemError()">下一页</button>
+      </div>
+      </template>
     </div>
 
     <!-- ── 单条链路时间线（点开 trace 后置顶展示）── -->
@@ -417,25 +457,46 @@ async function showSystemOnly() {
 .stat-mini.muted b { color: var(--text-secondary); }
 
 .syserr-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.syserr-card.collapsed { gap: 0; }
 .syserr-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.syserr-head h3 { margin: 0 0 3px; font-size: 14px; font-weight: 700; }
+.syserr-toggle {
+  display: flex; align-items: center; gap: 5px; padding: 0; margin: 0 0 3px;
+  background: transparent; border: 0; color: var(--text); cursor: pointer;
+}
+.syserr-toggle h3 { margin: 0; font-size: 14px; font-weight: 700; }
 .syserr-head span { font-size: 11px; color: var(--text-secondary); }
 .syserr-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.syserr-actions .f-input { width: 260px; }
 .syserr-list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
 .syserr-row {
   padding: 8px 10px; border-radius: var(--radius); border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--danger) 5%, var(--bg-subtle)); cursor: pointer;
+  background: color-mix(in srgb, var(--danger) 5%, var(--bg-subtle));
 }
 .syserr-row:hover { border-color: color-mix(in srgb, var(--danger) 30%, var(--border)); }
-.syserr-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+.syserr-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; cursor: pointer; }
+.syserr-caret { color: var(--text-secondary); width: 10px; }
 .syserr-event { font-weight: 700; color: var(--text); }
 .syserr-comp { color: var(--text-secondary); }
+.syserr-trace {
+  margin-left: auto; padding: 2px 7px; font-size: 10.5px; cursor: pointer;
+  color: var(--primary); background: transparent; border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+}
+.syserr-trace:hover { border-color: var(--primary); }
+.syserr-detail { display: flex; flex-direction: column; gap: 6px; }
 .syserr-message {
   margin: 6px 0 0; padding: 7px 9px; max-height: 150px; overflow: auto;
   font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10.5px; line-height: 1.5;
   white-space: pre-wrap; word-break: break-all; color: var(--text-secondary);
   background: var(--bg-subtle); border-radius: var(--radius);
 }
+.syserr-data {
+  margin: 0; padding: 7px 9px; max-height: 180px; overflow: auto;
+  font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10.5px; line-height: 1.5;
+  white-space: pre-wrap; word-break: break-all; color: var(--text-secondary);
+  background: var(--bg-subtle); border-radius: var(--radius);
+}
+.syserr-pager { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
 
 /* ── 时间线 ── */
 .detail-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }

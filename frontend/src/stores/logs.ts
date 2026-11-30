@@ -48,12 +48,20 @@ export const useLogsStore = defineStore('logs', () => {
   const systemErrors = ref<ChainLogEntry[]>([])
   const systemErrorLoading = ref(false)
   const systemErrorError = ref('')
+  const systemErrorKeyword = ref('')
+  const systemErrorOffset = ref(0)
+  const systemErrorLimit = ref(20)
+  const systemErrorTotal = ref(0)
 
   const hasFilters = computed(() => Object.values(filters.value).some(v => v !== undefined && v !== '' && v !== false))
   const page = computed(() => Math.floor(offset.value / limit.value) + 1)
   const pageCount = computed(() => Math.max(1, Math.ceil(total.value / limit.value)))
   const canPrev = computed(() => offset.value > 0)
   const canNext = computed(() => offset.value + limit.value < total.value)
+  const systemErrorPage = computed(() => Math.floor(systemErrorOffset.value / systemErrorLimit.value) + 1)
+  const systemErrorPageCount = computed(() => Math.max(1, Math.ceil(systemErrorTotal.value / systemErrorLimit.value)))
+  const canPrevSystemError = computed(() => systemErrorOffset.value > 0)
+  const canNextSystemError = computed(() => systemErrorOffset.value + systemErrorLimit.value < systemErrorTotal.value)
 
   // 时间线按 seq 升序（后端已排序，这里兜底保证前端渲染顺序稳定）
   const timeline = computed<ChainLogEntry[]>(() => detail.value?.entries ?? [])
@@ -121,18 +129,48 @@ export const useLogsStore = defineStore('logs', () => {
     }
   }
 
-  async function loadSystemErrors(limit = 20) {
+  async function loadSystemErrors() {
     systemErrorLoading.value = true
     systemErrorError.value = ''
     try {
-      const res = await fetchSystemErrors(limit)
+      const res = await fetchSystemErrors({
+        keyword: systemErrorKeyword.value.trim(),
+        offset: systemErrorOffset.value,
+        limit: systemErrorLimit.value,
+      })
       systemErrors.value = res.entries ?? []
+      systemErrorTotal.value = res.total ?? 0
     } catch (err: any) {
       systemErrors.value = []
+      systemErrorTotal.value = 0
       systemErrorError.value = err?.message || '系统错误加载失败'
     } finally {
       systemErrorLoading.value = false
     }
+  }
+
+  async function searchSystemErrors(keyword: string) {
+    systemErrorKeyword.value = keyword
+    systemErrorOffset.value = 0
+    await loadSystemErrors()
+  }
+
+  async function changeSystemErrorLimit(next: number) {
+    systemErrorLimit.value = next
+    systemErrorOffset.value = 0
+    await loadSystemErrors()
+  }
+
+  async function prevSystemError() {
+    if (!canPrevSystemError.value) return
+    systemErrorOffset.value = Math.max(0, systemErrorOffset.value - systemErrorLimit.value)
+    await loadSystemErrors()
+  }
+
+  async function nextSystemError() {
+    if (!canNextSystemError.value) return
+    systemErrorOffset.value += systemErrorLimit.value
+    await loadSystemErrors()
   }
 
   // 设置单个筛选条件（传 undefined/'' 视为清除），回到第一页并刷新
@@ -205,8 +243,11 @@ export const useLogsStore = defineStore('logs', () => {
     listLoading, listError, activeTraceId, detail, detailLoading, detailError,
     stats, options, statsLoading, timeline,
     systemErrors, systemErrorLoading, systemErrorError,
+    systemErrorKeyword, systemErrorOffset, systemErrorLimit, systemErrorTotal,
     hasFilters, page, pageCount, canPrev, canNext,
+    systemErrorPage, systemErrorPageCount, canPrevSystemError, canNextSystemError,
     init, fetchList, openTrace, closeTrace, loadStats, loadOptions, loadSystemErrors,
+    searchSystemErrors, changeSystemErrorLimit, prevSystemError, nextSystemError,
     setFilter, resetFilters, setView, changeLimit, prevPage, nextPage,
     cleanup, clear,
   }

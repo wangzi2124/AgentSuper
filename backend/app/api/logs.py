@@ -117,25 +117,15 @@ def log_filters(request: Request):
 @router.get("/system-errors")
 def system_errors(
     request: Request,
+    keyword: str = "",
+    offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
 ):
-    """最近的系统异常节点（ERROR + CRITICAL，按时间倒序）。"""
-    st = _store()
-    scope = _scope(request)
-    by_id: dict[str, dict] = {}
-    for level in ("ERROR", "CRITICAL"):
-        page = st.list_entries(
-            stage="system", level=level, order="desc", offset=0, limit=limit,
-            user_id=scope,
-        )
-        for row in page.get("entries", []):
-            by_id[str(row.get("id") or "")] = row
-    entries = sorted(
-        by_id.values(),
-        key=lambda row: int(row.get("ts") or 0),
-        reverse=True,
-    )[:limit]
-    return ok({"entries": entries, "total": len(entries), "offset": 0, "limit": limit})
+    """系统异常节点（ERROR + CRITICAL）：按时间倒序分页，支持关键字查询。"""
+    return ok(_store().list_entries(
+        stage="system", levels=("ERROR", "CRITICAL"), keyword=keyword,
+        order="desc", offset=offset, limit=limit, user_id=_scope(request),
+    ))
 
 
 @router.post("/cleanup")
