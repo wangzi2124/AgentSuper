@@ -161,7 +161,19 @@
 }
 .v2-compaction summary { cursor: pointer; }
 .v2-compaction p { margin: 6px 0 0; white-space: pre-wrap; }
-.v2-system { color: var(--text-muted); font-size: 11px; text-align: center; }
+.v2-system { color: var(--text-muted); font-size: 11px; }
+.v2-system .md { font-size: 11px; line-height: 1.55; color: var(--text-muted); }
+.v2-system .md h1,
+.v2-system .md h2,
+.v2-system .md h3,
+.v2-system .md h4,
+.v2-system .md h5,
+.v2-system .md h6 { margin: 4px 0 2px; color: var(--text-secondary); font-size: 11.5px; }
+.v2-system .md p { margin: 2px 0; }
+.v2-system .md ul,
+.v2-system .md ol { margin: 3px 0; padding-left: 16px; }
+.v2-system .md li { margin: 1px 0; }
+.v2-system .md pre { font-size: 10px; }
 .v2-inbox, .v2-cards { max-width: 760px; margin: 8px auto; }
 .v2-inbox { border-top: 1px solid var(--border-subtle); padding-top: 6px; }
 .v2-inbox-title { font-size: 10px; color: var(--text-muted); margin-bottom: 4px; }
@@ -928,6 +940,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.v2-exec .v2-tool { background: transparent; padding: 3px 6px; }
+.v2-exec .v2-tool summary { color: var(--text-muted); }
 
 .v2-plan-card {
   margin: 0;

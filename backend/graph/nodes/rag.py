@@ -16,8 +16,6 @@ import re
 import time
 from typing import Any, Callable
 
-from langchain_core.messages import SystemMessage
-
 from ..events import push_event
 from .base import content_text
 
@@ -28,6 +26,9 @@ DEFAULT_TOP_K = 5
 MAX_REWRITE = 2
 # §13.4.2：grade 只看上下文前 2000 字符（成本约束）
 GRADE_CONTEXT_CHARS = 2000
+# UI 工具片段只展示紧凑摘要；完整证据仍交给模型。
+RAG_DISPLAY_SNIPPET_CHARS = 140
+RAG_CONTEXT_MAX_CHARS = 12000
 
 
 def _last_user_text(state: dict[str, Any]) -> str:
@@ -50,6 +51,66 @@ def _hit_source(hit: Any) -> str:
         return ""
     meta = hit.get("meta") or hit.get("metadata") or {}
     return str(meta.get("source") or meta.get("filename") or "")
+
+
+def _clean_text(value: Any) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _score_text(hit: Any) -> str:
+    if not isinstance(hit, dict):
+        return ""
+    score = hit.get("score")
+    if score is None:
+        return ""
+    try:
+        return f"{float(score):.2f}"
+    except (TypeError, ValueError):
+        return str(score)
+
+
+def _parent_text(hit: Any) -> str:
+    if not isinstance(hit, dict):
+        return ""
+    meta = hit.get("meta") or hit.get("metadata") or {}
+    return _clean_text(meta.get("parent_content") or "")
+
+
+def _context_for_hits(hits: list[Any]) -> str:
+    lines: list[str] = []
+    for index, hit in enumerate(hits, 1):
+        source = _hit_source(hit) or "未命名来源"
+        header = f"[{index}] 来源：{source}"
+        score = _score_text(hit)
+        if score:
+            header += f"；相关度：{score}"
+        text = _clean_text(_hit_text(hit))
+        parent = _parent_text(hit)
+        block = [header]
+        if text:
+            block.append(text)
+        if parent:
+            block.append(f"同节上下文：{parent}")
+        lines.append("\n".join(block))
+    return "\n\n".join(lines)[:RAG_CONTEXT_MAX_CHARS]
+
+
+def _display_for_hits(hits: list[Any]) -> str:
+    lines = [f"命中 {len(hits)} 条："]
+    for index, hit in enumerate(hits, 1):
+        source = _hit_source(hit) or "未命名来源"
+        score = _score_text(hit)
+        label = f"{index}. {source}"
+        if score:
+            label += f" · 相关度 {score}"
+        snippet = " ".join(_clean_text(_hit_text(hit)).split())
+        if len(snippet) > RAG_DISPLAY_SNIPPET_CHARS:
+            snippet = snippet[:RAG_DISPLAY_SNIPPET_CHARS] + "…"
+        lines.append(f"{label} · {snippet or '无正文'}")
+    return "\n".join(lines)
 
 
 def _retrieve_query(state: dict[str, Any]) -> str:
@@ -84,12 +145,16 @@ def make_rag_node(
                 }
             )
 
-        def _finish(context: str, message: str, status: str = "completed") -> dict[str, Any]:
-            _emit(status, message or context)
+        def _finish(
+            context: str,
+            message: str,
+            status: str = "completed",
+            display: str | None = None,
+        ) -> dict[str, Any]:
+            _emit(status, display if display is not None else message or context)
             return {
                 "rag_context": context,
                 "rag_done": True,
-                "messages": [SystemMessage(message)],
             }
 
         _emit("running", "")
@@ -108,25 +173,9 @@ def make_rag_node(
                 hits = reranker.rerank(query, hits, top_k=top_k)
             except Exception as e:  # noqa: BLE001
                 logger.warning("rerank skipped: %s", e)
-        lines = []
-        for i, h in enumerate(hits):
-            score = h.get("score") if isinstance(h, dict) else None
-            prefix = f"[来源 {i + 1}]"
-            if score is not None:
-                prefix += f" (相关度 {float(score):.2f})"
-            source = _hit_source(h)
-            if source:
-                prefix += f" {source}"
-            text = _hit_text(h)
-            # §13.6 父块展开：子块精确命中 + 父小节提供完整上下文
-            parent = ""
-            if isinstance(h, dict):
-                parent = str((h.get("meta") or {}).get("parent_content") or "")
-            if parent:
-                text = f"{text}\n[父块上下文] {parent}"
-            lines.append(f"{prefix}\n{text}")
-        context = "\n\n".join(lines)
-        return _finish(context, f"[RAG 检索结果]\n{context}")
+        context = _context_for_hits(hits)
+        display = _display_for_hits(hits)
+        return _finish(context, context, display=display)
 
     return rag_node
 

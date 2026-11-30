@@ -167,4 +167,36 @@ def test_rag_node_emits_tool_step_events():
     assert [event["type"] for event in emitted] == ["tool_start", "tool_end"]
     assert emitted[0]["tool_name"] == "rag_search"
     assert emitted[1]["status"] == "completed"
-    assert "命中" in emitted[1]["tool_result"]
+    assert emitted[1]["tool_result"] == "命中 1 条：\n1. 未命名来源 · 相关度 0.90 · 命中"
+
+
+def test_rag_context_is_formatted_and_tool_result_stays_compact():
+    events = queue.Queue()
+    token = set_event_queue(events)
+
+    def retrieve(query, top_k):
+        return [{
+            "content": "第一段\n\n第二段",
+            "score": 0.87,
+            "meta": {
+                "source": "policy.md",
+                "parent_content": "父块内容",
+            },
+        }]
+
+    try:
+        result = make_rag_node(retrieve)(_state())
+    finally:
+        reset_event_queue(token)
+
+    context = result["rag_context"]
+    assert "messages" not in result
+    assert context.startswith("[1] 来源：policy.md；相关度：0.87")
+    assert "第一段\n\n第二段" in context
+    assert "同节上下文：父块内容" in context
+    assert "[来源" not in context
+    assert "[父块上下文]" not in context
+
+    events.get_nowait()
+    end = events.get_nowait()
+    assert end["tool_result"] == "命中 1 条：\n1. policy.md · 相关度 0.87 · 第一段 第二段"

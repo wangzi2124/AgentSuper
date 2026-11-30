@@ -34,6 +34,7 @@ import type {
   PlanStep,
   ReasoningPart,
   TextPart,
+  ToolPart,
   VoiceAttachment,
 } from '../contracts/v2'
 import { uploadVoiceMessage, synthesize, speakNative, stopNative } from '../api/voice'
@@ -850,6 +851,39 @@ function execReasoning(message: MessageV2): ReasoningPart[] {
   )
 }
 
+function toolParts(message: MessageV2): ToolPart[] {
+  return textParts(message).filter((part): part is ToolPart => part.type === 'tool')
+}
+
+function toolStatusText(status: ToolPart['state']['status']): string {
+  if (status === 'streaming') return '输入中'
+  if (status === 'running') return '执行中'
+  if (status === 'error') return '失败'
+  return '完成'
+}
+
+function toolInputText(part: ToolPart): string {
+  const state = part.state
+  if (state.status === 'streaming') return state.input
+  if (typeof state.input === 'string') return state.input
+  try {
+    return JSON.stringify(state.input, null, 2)
+  } catch {
+    return String(state.input)
+  }
+}
+
+function toolResultText(part: ToolPart): string {
+  const state = part.state
+  if (state.status !== 'completed' && state.status !== 'error') return ''
+  const content = state.content ?? []
+  return content
+    .map((item) => (item.type === 'text' ? item.text : item.name || item.uri))
+    .join('\n')
+    .trim()
+    .slice(0, 4000)
+}
+
 /** 回合进行中的模型输出属于执行信息；回合结束同一段文本才作为最终答案。 */
 function outputParts(message: MessageV2): TextPart[] {
   return answerParts(message).filter((part) => part.text.trim().length > 0)
@@ -859,6 +893,7 @@ function hasExecInfo(message: MessageV2): boolean {
   return (
     execReasoning(message).length > 0
     || outputParts(message).length > 0
+    || toolParts(message).length > 0
     || liveCompaction.value !== null
   )
 }
@@ -1261,6 +1296,30 @@ onBeforeUnmount(() => {
                   <span class="v2-exec-name">输出</span>
                   <p>{{ part.text }}</p>
                 </div>
+                <details
+                  v-for="(part, index) in toolParts(message)"
+                  :key="`${message.id}-tool-${part.id}-${index}`"
+                  class="v2-tool"
+                  :class="part.state.status"
+                >
+                  <summary>
+                    <span class="v2-tool-head">
+                      <span class="v2-exec-name">工具</span>
+                      <span class="v2-tool-name">{{ part.name }}</span>
+                      <span class="v2-tool-state">{{ toolStatusText(part.state.status) }}</span>
+                    </span>
+                  </summary>
+                  <div class="v2-tool-body">
+                    <div class="v2-tool-section">
+                      <span class="v2-tool-label">参数</span>
+                      <pre>{{ toolInputText(part) }}</pre>
+                    </div>
+                    <div v-if="toolResultText(part)" class="v2-tool-section">
+                      <span class="v2-tool-label">结果</span>
+                      <pre>{{ toolResultText(part) }}</pre>
+                    </div>
+                  </div>
+                </details>
               </div>
             </template>
             <template v-if="!isActiveMessage(message)">
@@ -1331,7 +1390,9 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="message.type === 'system'">
-          <div class="v2-system">{{ message.text }}</div>
+          <div class="v2-system">
+            <MarkdownContent :text="message.text" />
+          </div>
         </template>
       </div>
 
