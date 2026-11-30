@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 
+import config
 from config import settings
 from observability import litellm_debug
 
@@ -49,3 +51,25 @@ def test_configure_respects_switch(tmp_path, monkeypatch):
     litellm_debug.reset_for_tests()
     litellm_debug.configure_litellm_debug()
     assert not (tmp_path / "off.log").exists()
+
+
+def test_litellm_cost_map_defaults_local(monkeypatch):
+    monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
+    monkeypatch.setattr(config, "load_layered_config", lambda: {})
+    config.configure_litellm_cost_map()
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
+
+
+def test_litellm_cost_map_honors_config_and_env(monkeypatch):
+    monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
+    monkeypatch.setattr(
+        config,
+        "load_layered_config",
+        lambda: {"litellm_local_model_cost_map": False},
+    )
+    config.configure_litellm_cost_map()
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "False"
+
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    config.configure_litellm_cost_map()
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"

@@ -251,6 +251,56 @@ def _accept(candidate: Path) -> bool:
     return False
 
 
+def _hf_snapshot_candidates(model_name: str, cache_dir: Path) -> list[Path]:
+    roots = [cache_dir]
+    if os.getenv("HF_HUB_CACHE"):
+        roots.append(Path(os.environ["HF_HUB_CACHE"]).expanduser())
+    if os.getenv("HF_HOME"):
+        roots.append(Path(os.environ["HF_HOME"]).expanduser() / "hub")
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+
+    candidates: list[Path] = []
+    seen_roots: set[Path] = set()
+    for root in roots:
+        root = root.resolve()
+        if root in seen_roots:
+            continue
+        seen_roots.add(root)
+        for repo_id in dict.fromkeys((model_name, MODELSCOPE_MAP.get(model_name, model_name))):
+            snapshots = root / f"models--{repo_id.replace('/', '--')}" / "snapshots"
+            if not snapshots.is_dir():
+                continue
+            for snapshot in snapshots.iterdir():
+                if snapshot.is_dir():
+                    candidates.append(snapshot)
+    return candidates
+
+
+def model_cache_candidates(model_name: str, cache_dir: Path) -> list[Path]:
+    modelscope_id = MODELSCOPE_MAP.get(model_name, model_name)
+
+    def safe_paths(repo_id: str) -> list[Path]:
+        owner, _, name = repo_id.partition("/")
+        safe_name = name.replace(".", "___")
+        if owner:
+            return [cache_dir / owner / safe_name, cache_dir / owner / name]
+        return [cache_dir / safe_name, cache_dir / name]
+
+    candidates = [
+        *safe_paths(modelscope_id),
+        *safe_paths(model_name),
+        cache_dir / model_name.replace("/", "_"),
+        *_hf_snapshot_candidates(model_name, cache_dir),
+    ]
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for candidate in candidates:
+        if candidate not in seen:
+            seen.add(candidate)
+            unique.append(candidate)
+    return unique
+
+
 def download_model(model_name: str, cache_dir: Optional[Path] = None) -> Path:
     """下载嵌入模型，优先从 ModelScope 下载，失败后回退到 HuggingFace。
 
@@ -270,10 +320,8 @@ def download_model(model_name: str, cache_dir: Optional[Path] = None) -> Path:
 
     modelscope_id = MODELSCOPE_MAP.get(model_name, model_name)
     structured_path = cache_dir / model_name
-    modelscope_path = cache_dir / modelscope_id
-    flat_path = cache_dir / model_name.replace("/", "_")
 
-    for candidate in (modelscope_path, structured_path, flat_path):
+    for candidate in model_cache_candidates(model_name, cache_dir):
         if _accept(candidate):
             return candidate
 

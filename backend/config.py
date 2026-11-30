@@ -13,6 +13,7 @@
 """
 
 import json
+import os
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -22,6 +23,8 @@ from typing import Any, Iterator, Optional
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import PydanticBaseSettingsSource
+
+from config_layers import load_layered_config
 
 
 def _strip_jsonc(text: str) -> str:
@@ -73,8 +76,23 @@ def _strip_jsonc(text: str) -> str:
 
 
 def parse_jsonc(text: str) -> Any:
-    """解析 JSONC 文本（标准 JSON + 注释 + 尾逗号）。"""
+    """解析 JSONC 文本（标准 JSON + 注释 / 尾逗号）。"""
     return json.loads(_strip_jsonc(text.lstrip("\ufeff")))
+
+
+def configure_litellm_cost_map() -> None:
+    key = "LITELLM_LOCAL_MODEL_COST_MAP"
+    if key in os.environ:
+        return
+    raw = load_layered_config().get("litellm_local_model_cost_map", True)
+    if isinstance(raw, str):
+        enabled = raw.strip().lower() not in {"", "0", "false", "no", "off"}
+    else:
+        enabled = bool(raw)
+    os.environ[key] = "True" if enabled else "False"
+
+
+configure_litellm_cost_map()
 
 
 def config_file_path() -> Path:
@@ -369,6 +387,7 @@ class Settings(BaseSettings):
 
     # ── LiteLLM / 可观测性 ──
     litellm_debug: bool = True
+    litellm_local_model_cost_map: bool = True
     # LiteLLM 代理模式地址与 key；为空则直连 Provider。
     litellm_proxy_url: str = ""
     litellm_proxy_key: str = "sk-litellm-proxy"
@@ -564,6 +583,7 @@ __all__ = [
     "Settings",
     "bind_workspace_settings",
     "config_file_path",
+    "configure_litellm_cost_map",
     "get_settings",
     "has_project_config",
     "parse_jsonc",

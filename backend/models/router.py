@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import litellm
-
 from config import get_settings
+
+import litellm
 
 from .context_guard import fit_messages  # noqa: F401 - re-export for callers/tests
 from .runtime import (

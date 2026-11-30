@@ -489,6 +489,8 @@
   // 示例：true 排障；false 关闭。
   "litellm_debug": true,
 
+  "litellm_local_model_cost_map": true,
+
   // LiteLLM Proxy 地址；空 = 直连各 Provider。
   // 示例：http://localhost:4000
   "litellm_proxy_url": "",

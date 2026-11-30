@@ -4,7 +4,7 @@ from sentence_transformers import SentenceTransformer
 from typing import List, Optional
 
 from storage.paths import data_path
-from utils.model_download import download_model
+from utils.model_download import download_model, model_cache_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ class LocalEmbeddings:
 
             normalized = model_name.replace("/", "_").replace(":", "_")
             candidates.append(self.local_cache_dir / normalized)
+            candidates.extend(model_cache_candidates(model_name, self.local_cache_dir))
 
         for candidate in candidates:
             if candidate.exists():
