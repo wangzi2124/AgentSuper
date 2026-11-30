@@ -19,23 +19,28 @@ def test_create_update_delete_write_through(tmp_path):
         title="落库测试",
         user_id="u_it_store",
         model="ollama_chat/qwen2.5:3b",
+        agent="rag",
     )
     try:
         info = repo.get_session(sess.id)
         assert info is not None
         assert info.title == "落库测试"
         assert info.user_id == "u_it_store"
+        assert info.agent == "rag"
+        assert store.get(sess.id).agent == "rag"
+        assert store.get(sess.id).to_session_info()["agent"] == "rag"
         assert info.project_id  # FK：resolve_project 已补项目行
         assert info.directory  # 固定为隔离的默认临时目录
         assert Path(info.directory).is_dir()
         # str 模型引用读回后归一为 ModelRef（曾是 pydantic ValidationError）
         assert info.model is not None and info.model.id == "ollama_chat/qwen2.5:3b"
 
-        store.update(sess.id, title="改名", status="running")
+        store.update(sess.id, title="改名", status="running", agent="build")
         info2 = repo.get_session(sess.id)
         assert info2 is not None
         assert info2.title == "改名"
         assert info2.status == "running"
+        assert info2.agent == "build"
         assert info2.time_updated >= info.time_created
 
         assert store.delete(sess.id) is True
@@ -47,7 +52,7 @@ def test_create_update_delete_write_through(tmp_path):
 
 def test_hidden_ids_and_baseline_persist_and_hydrate():
     store = SessionStore()
-    sess = store.create(title="revert 状态", user_id="u_it_store")
+    sess = store.create(title="revert 状态", user_id="u_it_store", agent="rag")
     hidden_id = f"{sess.id}_m2"
     try:
         sess.hidden_ids.add(hidden_id)
@@ -64,6 +69,7 @@ def test_hidden_ids_and_baseline_persist_and_hydrate():
         revived = fresh.get(sess.id)
         assert revived is not None
         assert revived.title == "revert 状态"
+        assert revived.agent == "rag"
         assert revived.hidden_ids == {hidden_id}
         assert revived.compact_baseline_seq == 3
         listed_ids = [s.id for s in fresh.list(user_id="u_it_store")]

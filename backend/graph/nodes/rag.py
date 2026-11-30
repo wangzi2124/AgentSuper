@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any, Callable
 
 from langchain_core.messages import SystemMessage
 
+from ..events import push_event
 from .base import content_text
 
 logger = logging.getLogger(__name__)
@@ -63,28 +65,44 @@ def make_rag_node(
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     def rag_node(state: dict[str, Any]) -> dict[str, Any]:
         query = _retrieve_query(state)
-        if retrieve is None or not query:
+        started = time.perf_counter()
+        step_id = f"tool-rag_{int(state.get('rewrite_count') or 0)}"
+        agent_id = str(state.get("agent") or "rag")
+
+        def _emit(status: str, result: str) -> None:
+            push_event(
+                {
+                    "type": "tool_end" if status != "running" else "tool_start",
+                    "step_id": step_id,
+                    "agent_id": agent_id,
+                    "name": "rag_search",
+                    "tool_name": "rag_search",
+                    "tool_args": {"query": query, "top_k": top_k},
+                    "tool_result": result[:2000],
+                    "status": status,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                }
+            )
+
+        def _finish(context: str, message: str, status: str = "completed") -> dict[str, Any]:
+            _emit(status, message or context)
             return {
-                "rag_context": "",
+                "rag_context": context,
                 "rag_done": True,
-                "messages": [SystemMessage("[RAG] 未配置检索器或无查询。")],
+                "messages": [SystemMessage(message)],
             }
+
+        _emit("running", "")
+        if retrieve is None or not query:
+            return _finish("", "[RAG] 未配置检索器或无查询。", "failed")
         try:
             hits = retrieve(query, top_k)
         except TypeError:
             hits = retrieve(query)
         except Exception as e:  # noqa: BLE001
-            return {
-                "rag_context": "",
-                "rag_done": True,
-                "messages": [SystemMessage(f"[RAG] 检索失败：{e}")],
-            }
+            return _finish("", f"[RAG] 检索失败：{e}", "failed")
         if not hits:
-            return {
-                "rag_context": "",
-                "rag_done": True,
-                "messages": [SystemMessage("未检索到相关内容。")],
-            }
+            return _finish("", "未检索到相关内容。")
         if reranker is not None:
             try:
                 hits = reranker.rerank(query, hits, top_k=top_k)
@@ -108,11 +126,7 @@ def make_rag_node(
                 text = f"{text}\n[父块上下文] {parent}"
             lines.append(f"{prefix}\n{text}")
         context = "\n\n".join(lines)
-        return {
-            "rag_context": context,
-            "rag_done": True,
-            "messages": [SystemMessage(f"[RAG 检索结果]\n{context}")],
-        }
+        return _finish(context, f"[RAG 检索结果]\n{context}")
 
     return rag_node
 

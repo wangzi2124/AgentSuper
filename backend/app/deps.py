@@ -479,6 +479,7 @@ class Session:
     kind: str = "multi-agent"
     status: str = "idle"
     model: str | None = None
+    agent: str | None = None
     cost: float = 0.0
     tokens: dict[str, int] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -498,6 +499,7 @@ class Session:
             "directory": self.directory,
             "project_id": self.project_id,
             "user_id": self.user_id,
+            "agent": self.agent,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -515,7 +517,7 @@ class Session:
             "directory": self.directory or "",
             "path": self.directory or "",
             "title": self.title or "新会话",
-            "agent": None,
+            "agent": self.agent or None,
             "model": {"id": self.model, "providerID": "", "variant": None} if self.model else None,
             "kind": self.kind,
             "status": self.status,
@@ -570,6 +572,7 @@ class SessionStore:
             kind=info.kind or "multi-agent",
             status=info.status or "idle",
             model=model if isinstance(model, str) and model else None,
+            agent=getattr(info, "agent", None),
             cost=float(info.cost or 0.0),
             tokens={
                 "input": int(info.tokens_input or 0),
@@ -597,6 +600,7 @@ class SessionStore:
                 path=sess.directory or "",
                 parent_id=sess.parent_id,
                 model=sess.model,
+                agent=sess.agent,
                 kind=sess.kind,
                 title=sess.title,
                 session_id=sess.id,
@@ -619,6 +623,7 @@ class SessionStore:
                 title=sess.title,
                 status=sess.status,
                 model=sess.model,
+                agent=sess.agent or "",
                 directory=sess.directory or "",
                 cost=round(float(sess.cost or 0.0), 8),
                 tokens_input=int((sess.tokens or {}).get("input", 0)),
@@ -665,6 +670,7 @@ class SessionStore:
         session_id: str | None = None,
         kind: str = "multi-agent",
         model: str | None = None,
+        agent: str | None = None,
         parent_id: str | None = None,
         directory: str | None = None,
     ) -> Session:
@@ -683,6 +689,7 @@ class SessionStore:
             user_id=user_id,
             kind=kind,
             model=model,
+            agent=agent,
             parent_id=parent_id,
         )
         with self._lock:
@@ -2124,6 +2131,7 @@ class PlatformContext:
             user_id=src.user_id,
             kind=src.kind,
             model=src.model,
+            agent=src.agent,
             parent_id=session_id,
         )
         await self.copy_messages_to_thread(session_id, forked.id, up_to_id=message_id)

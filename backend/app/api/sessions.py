@@ -36,6 +36,7 @@ class SessionCreate(BaseModel):
     title: str = ""
     kind: str = "multi-agent"
     model: str | None = None
+    agent: str | None = None
     directory: str | None = None
 
 
@@ -68,7 +69,7 @@ async def create_session(
     try:
         sess = ctx.sessions.create(
             title=body.title, user_id=_uid(x_user_id),
-            kind=body.kind, model=body.model, directory=body.directory,
+            kind=body.kind, model=body.model, agent=body.agent, directory=body.directory,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -396,13 +396,12 @@ async def create_session(
             user_id=_user_id(x_user_id),
             session_id=body.id,
             model=body.model.id if body.model else None,
+            agent=body.agent,
             parent_id=body.parent_id,
             directory=body.directory,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if body.agent:
-        repo.update_session(sess.id, agent=body.agent)
     payload = _session_v2(ctx, sess.id)
     await emit_event(
         ctx, "session.created", {"session": payload}, session_id=sess.id
@@ -833,7 +832,7 @@ async def switch_agent(
     ctx: PlatformContext = Depends(get_context),
 ) -> dict[str, Any]:
     _must_get(ctx, session_id)
-    repo.update_session(session_id, agent=body.agent)
+    ctx.sessions.update(session_id, agent=body.agent)
     await emit_event(
         ctx,
         "session.agent.selected",

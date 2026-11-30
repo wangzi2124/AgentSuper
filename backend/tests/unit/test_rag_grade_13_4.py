@@ -1,7 +1,10 @@
 """L1 单元测试：§13.4 检索质量门禁 grade_docs + 查询改写 rewrite（agent-2.md §13.4）。"""
 
+import queue
+
 from langchain_core.messages import HumanMessage
 
+from graph.events import reset_event_queue, set_event_queue
 from graph.nodes.rag import make_grade_node, make_rag_node, make_rewrite_node
 from graph.routers import route_after_grade
 
@@ -144,3 +147,24 @@ def test_rag_node_falls_back_to_user_message():
     node = make_rag_node(retrieve)
     node(_state(rewritten_query=""))
     assert seen == ["TS-999 故障码是什么意思"]
+
+
+def test_rag_node_emits_tool_step_events():
+    events = queue.Queue()
+    token = set_event_queue(events)
+
+    def retrieve(query, top_k):
+        return [{"content": "命中", "score": 0.9}]
+
+    try:
+        make_rag_node(retrieve)(_state(agent="rag"))
+    finally:
+        reset_event_queue(token)
+
+    emitted = []
+    while not events.empty():
+        emitted.append(events.get_nowait())
+    assert [event["type"] for event in emitted] == ["tool_start", "tool_end"]
+    assert emitted[0]["tool_name"] == "rag_search"
+    assert emitted[1]["status"] == "completed"
+    assert "命中" in emitted[1]["tool_result"]

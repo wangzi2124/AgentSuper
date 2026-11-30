@@ -55,11 +55,21 @@ def test_needs_rag():
 
 
 def test_use_vector_db_routes_to_rag_when_not_done():
-    """用户勾选「知识库检索」→ 本轮先检索一次知识库（未完成时）。"""
+    """选中 RAG agent → 本轮先检索一次知识库（未完成时）。"""
     state = {
         "messages": [HumanMessage(content="我们的退货政策是什么")],
         "use_vector_db": True,
         "rag_done": False,
+    }
+    assert route_after_supervisor(state) == "rag"
+
+
+def test_rag_wins_over_existing_plan():
+    state = {
+        "messages": [HumanMessage(content="退款政策是什么")],
+        "use_vector_db": True,
+        "rag_done": False,
+        "task_plan": [{"id": "t1", "desc": "回答", "status": "pending"}],
     }
     assert route_after_supervisor(state) == "rag"
 
@@ -77,6 +87,14 @@ def test_use_vector_db_no_rerag_after_done():
 def test_use_vector_db_off_skips_rag():
     """未勾选时不主动检索。"""
     state = {"messages": [HumanMessage(content="我们的退货政策是什么")], "use_vector_db": False}
+    assert route_after_supervisor(state) == "plan"
+
+
+def test_needs_rag_no_rerag_after_done():
+    state = {
+        "messages": [HumanMessage(content="[NEED_RAG] 查资料")],
+        "rag_done": True,
+    }
     assert route_after_supervisor(state) == "plan"
 
 

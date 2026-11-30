@@ -85,20 +85,19 @@ def route_after_supervisor(state: dict[str, Any]) -> str:
     ):
         return "compress"
 
+    last = _last_content(state)
+    rag_done = bool(state.get("rag_done"))
+    if not rag_done and "[NEED_RAG]" in last:
+        return "rag"
+    if not rag_done and state.get("use_vector_db"):
+        return "rag"
+    if "[NEED_MEMORY]" in last:
+        return "recall"
+
     plan = state.get("task_plan") or []
     pending = [t for t in plan if t.get("status") != "done"]
 
     if not plan:
-        last = _last_content(state)
-        # 用户显式勾选「知识库检索」(use_vector_db) → 本轮先检索一次知识库；
-        # rag_done 门闩确保每轮只检索一次（避免 rag→execute→supervisor 空转）。
-        # 优先级低于 [NEED_RAG] 哨兵（模型/子 Agent 主动要求检索）。
-        if "[NEED_RAG]" in last:
-            return "rag"
-        if state.get("use_vector_db") and not state.get("rag_done"):
-            return "rag"
-        if "[NEED_MEMORY]" in last:
-            return "recall"
         return "plan"
 
     if pending:
