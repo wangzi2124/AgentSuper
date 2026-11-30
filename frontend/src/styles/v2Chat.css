@@ -6,34 +6,6 @@
   background: var(--bg);
   color: var(--text);
 }
-.v2-head {
-  flex-shrink: 0;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.v2-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.v2-title strong {
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.v2-status {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-}
-.v2-status.busy { color: var(--success); }
-.v2-status.retry { color: var(--warning); }
-.v2-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .v2-model, .v2-composer textarea, .v2-field select, .v2-field input {
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -42,17 +14,6 @@
   font: inherit;
 }
 .v2-model { font-size: 11px; padding: 4px 6px; max-width: 180px; }
-.v2-btn {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 11px;
-  padding: 4px 8px;
-}
-.v2-btn:hover { color: var(--text); background: var(--bg-subtle); }
-.v2-btn.danger { color: var(--danger); }
-.v2-btn:disabled { opacity: 0.45; }
 .v2-error {
   flex-shrink: 0;
   margin: 0;
@@ -755,15 +716,6 @@
 
 /* 整体布局放大、留白更舒展 */
 .v2-chat { background: var(--bg); }
-.v2-head {
-  min-height: 48px;
-  padding: 8px 22px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.v2-title strong { font-size: 14px; }
-.v2-title { gap: 10px; }
-.v2-status { padding: 2px 8px; font-size: 10.5px; }
 .v2-message { max-width: 960px; margin-bottom: 22px; gap: 12px; }
 .v2-avatar { width: 36px; height: 36px; border-radius: 11px; }
 .v2-messages { padding: 22px clamp(16px, 4vw, 42px) 10px; }
@@ -788,7 +740,6 @@
 .v2-diff { border-radius: 10px; padding: 8px 11px; }
 
 @media (max-width: 768px) {
-  .v2-head { min-height: 42px; padding: 6px 12px; }
   .v2-message { margin-bottom: 16px; gap: 9px; }
   .v2-avatar { width: 32px; height: 32px; }
   .v2-messages { padding: 14px 12px 8px; }

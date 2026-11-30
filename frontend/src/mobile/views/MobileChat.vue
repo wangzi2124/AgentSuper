@@ -15,9 +15,6 @@ const route = useRoute()
 .m-chat {
   height: 100%;
 }
-.m-chat :deep(.v2-head) {
-  padding-top: calc(6px + env(safe-area-inset-top, 0px));
-}
 .m-chat :deep(.v2-composer) {
   padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }

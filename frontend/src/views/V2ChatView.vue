@@ -6,11 +6,9 @@ import {
   cancelForm,
   cancelInbox,
   commitRevert,
-  compactSession,
   createSession,
   fetchTurnDiff,
   forkSession,
-  interruptSession,
   listAgents,
   replyForm,
   replyPermission,
@@ -585,26 +583,6 @@ async function stopVoice() {
     error.value = err instanceof Error ? err.message : '语音上传失败'
   } finally {
     voiceBusy.value = false
-  }
-}
-
-async function stop() {
-  const id = sessionId.value
-  if (!id) return
-  try {
-    await interruptSession(id)
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
-  }
-}
-
-async function compact() {
-  const id = sessionId.value
-  if (!id) return
-  try {
-    await compactSession(id)
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
   }
 }
 
@@ -1192,31 +1170,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="v2-chat">
-    <header class="v2-head">
-      <div class="v2-title">
-        <strong>{{ runtime?.info?.title || '新会话' }}</strong>
-        <span class="v2-status" :class="status">{{ status }}</span>
-      </div>
-      <div class="v2-head-actions">
-        <button
-          v-if="sessionId"
-          class="v2-btn"
-          :disabled="status === 'busy' || status === 'retry'"
-          title="立即压缩上下文"
-          @click="compact"
-        >
-          压缩
-        </button>
-        <button
-          v-if="status === 'busy' || status === 'retry'"
-          class="v2-btn danger"
-          @click="stop"
-        >
-          停止
-        </button>
-      </div>
-    </header>
-
     <p v-if="error || executionError" class="v2-error">{{ error || executionError }}</p>
 
     <div class="v2-timeline">
