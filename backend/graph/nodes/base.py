@@ -154,6 +154,14 @@ _ACTION_NOT_EXECUTED_TEXT = (
     "我还没有实际执行写入/修改/删除等工具调用，无法确认操作已完成。"
     "请切换到支持工具调用的模型后重试，或提供可手动执行的步骤。"
 )
+
+
+def _action_not_executed_answer(answer: str) -> str:
+    """保留模型的真实回答，再追加显式失败提示（不再整段覆盖真实回答）。"""
+    body = (answer or "").strip()
+    if not body or _ACTION_NOT_EXECUTED_TEXT in body:
+        return body or _ACTION_NOT_EXECUTED_TEXT
+    return f"{body}\n\n{_ACTION_NOT_EXECUTED_TEXT}"
 _ACTION_GATE_SYSTEM_NOTE = (
     "本轮任务门禁：用户要求写入/修改文件。必须直接调用可用工具完成；"
     "禁止只回复“我将执行”或仅描述步骤。工具结果返回后再给最终答复。"
@@ -1248,7 +1256,7 @@ async def run_tool_loop(
                 answer = "".join(continued_parts + ([text] if text else []))
                 action_not_executed = requires_action_evidence and not _has_action_evidence(tool_trace)
                 if action_not_executed:
-                    answer = _ACTION_NOT_EXECUTED_TEXT
+                    answer = _action_not_executed_answer(answer)
                     _signal("action_not_executed", reason="length")
                 elif requires_tool_evidence and not tool_trace:
                     answer = _NO_TOOL_EVIDENCE_TEXT
@@ -1301,7 +1309,7 @@ async def run_tool_loop(
                         convo.append({"role": "assistant", "content": text})
                         convo.append({"role": "user", "content": _NUDGE_ACTION_OMISSION})
                         continue
-                    answer = _ACTION_NOT_EXECUTED_TEXT
+                    answer = _action_not_executed_answer(answer)
                     _signal("action_not_executed", reason="nudge_exhausted")
                 elif requires_tool_evidence and not tool_trace:
                     answer = _NO_TOOL_EVIDENCE_TEXT
@@ -1507,7 +1515,7 @@ async def run_tool_loop(
             final_text += _TRUNCATION_NOTICE
         action_not_executed = requires_action_evidence and not _has_action_evidence(tool_trace)
         if action_not_executed:
-            final_text = _ACTION_NOT_EXECUTED_TEXT
+            final_text = _action_not_executed_answer(final_text)
             _signal("action_not_executed", reason="final")
         elif requires_tool_evidence and not tool_trace:
             final_text = _NO_TOOL_EVIDENCE_TEXT
@@ -1532,7 +1540,7 @@ async def run_tool_loop(
     tool_fallback = _fallback_text(tool_trace)
     action_not_executed = requires_action_evidence and not _has_action_evidence(tool_trace)
     if action_not_executed:
-        fallback_text = _ACTION_NOT_EXECUTED_TEXT
+        fallback_text = _action_not_executed_answer("".join(continued_parts))
         _signal("action_not_executed", reason="fallback")
     elif requires_tool_evidence and not tool_trace:
         fallback_text = _NO_TOOL_EVIDENCE_TEXT

@@ -228,6 +228,26 @@ async def test_attachment_context_injected_into_messages():
     assert "香蕉 20 元" in joined
 
 
+async def test_skill_instruction_context_injected_into_subagent():
+    """子 Agent 只拿 task.desc；技能/插件指令正文必须作为上下文补回。"""
+    model = _CaptureModel()
+    node = make_execute_node(model, ToolRegistry(), system_prompt="SYS")
+    state = _state(
+        [
+            HumanMessage(
+                content=(
+                    "[技能指令：writing-great-skills]\n# 技能正文\n步骤 A：先读规范\n"
+                    "[技能指令结束]\n\n用户请求：\n帮我写个小说 skill"
+                )
+            )
+        ]
+    )
+    await node(state)
+    joined = "\n".join(str(m.get("content")) for m in model.calls[0])
+    assert "技能正文" in joined
+    assert "步骤 A：先读规范" in joined
+
+
 class _EventQueue:
     def __init__(self) -> None:
         self.events: list[dict] = []
@@ -341,7 +361,7 @@ async def test_execute_progress_uses_latest_todo_revision(monkeypatch):
     assert session_repo.get_plan is execute_module.repo.get_plan
 
 
-async def test_execute_keeps_plan_in_progress_when_action_not_executed(monkeypatch):
+async def test_execute_marks_task_failed_when_action_not_executed(monkeypatch):
     stored = {
         "session_id": "s1",
         "plan_id": "plan_1",
@@ -382,8 +402,12 @@ async def test_execute_keeps_plan_in_progress_when_action_not_executed(monkeypat
         reset_event_queue(token)
 
     events = [event for event in queue.events if event.get("type") == "plan_updated"]
-    assert [event["plan"]["revision"] for event in events] == [2]
-    assert events[0]["plan"]["steps"][0]["status"] == "in_progress"
+    # 先 in_progress，再 failed；不再把未执行的任务留在 pending 里被反复重派。
+    assert [event["plan"]["revision"] for event in events] == [2, 3]
+    assert [event["plan"]["steps"][0]["status"] for event in events] == [
+        "in_progress",
+        "failed",
+    ]
     assert out["action_not_executed"] is True
-    assert out["plan_revision"] == 2
-    assert out["task_plan"][0]["status"] == "pending"
+    assert out["plan_revision"] == 3
+    assert out["task_plan"][0]["status"] == "blocked"

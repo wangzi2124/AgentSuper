@@ -18,6 +18,7 @@ from models.router import TierModel, resolve_model
 from prompts.loader import PromptLoader
 
 from ..events import push_event
+from ..outcome import infer_task_kind, task_fingerprint
 from ..tasks import KNOWN_AGENTS, is_explicit_empty_plan, parse_task_specs
 from ..usage import usage_from_result
 from .base import content_text
@@ -173,6 +174,24 @@ def _single(text: str) -> list[dict[str, Any]]:
     return [{"id": "t1", "desc": text or "完成用户请求", "status": "pending"}]
 
 
+def _meta_for(tasks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """任务级执行元数据（与契约 steps 分离，供 execute/路由消费）。"""
+    meta: dict[str, dict[str, Any]] = {}
+    for task in tasks:
+        task_id = str(task.get("id") or "")
+        if not task_id:
+            continue
+        kind = infer_task_kind(task)
+        meta[task_id] = {
+            "kind": kind,
+            "attempts": 0,
+            "fingerprint": task_fingerprint(task, kind=kind),
+            "error_class": "",
+            "last_text": "",
+        }
+    return meta
+
+
 def _publish_plan(
     tasks: list[dict[str, Any]],
     tier: str,
@@ -207,13 +226,21 @@ def make_plan_node(
     max_tasks: int = MAX_TASKS,
 ) -> Callable[[dict[str, Any]], Any]:
     async def plan_node(state: dict[str, Any]) -> dict[str, Any]:
-        if state.get("task_plan"):
+        feedback = str(state.get("plan_feedback") or "").strip()
+        if state.get("task_plan") and not feedback:
             return {}
 
         request = _last_user_text(state)
+        if feedback:
+            request = (
+                f"{request}\n\n[上一轮执行失败，请重新规划，避免重复同样的做法]\n{feedback}"
+            )
+        replan_count = int(state.get("replan_count", 0) or 0)
+        if feedback:
+            replan_count += 1
         session_id = current_session_id() or str(state.get("session_id") or "")
 
-        if not _latest_human_has_blocks(state):
+        if not feedback and not _latest_human_has_blocks(state):
             kind = classify_smalltalk(request)
             if kind:
                 # 短路：任务直接标记完成，草稿即回复 —— 不进工具循环、不调 LLM。
@@ -221,7 +248,10 @@ def make_plan_node(
                 # synthesize（sub_results 为空 → 采用 draft_output）→ END。
                 return {
                     "task_plan": [{"id": "t1", "desc": request, "status": "done"}],
+                    "task_meta": {},
                     "draft_output": SMALLTALK_REPLIES[kind],
+                    "replan_count": replan_count,
+                    "plan_feedback": "",
                 }
 
         if model is None:
@@ -229,22 +259,28 @@ def make_plan_node(
             plan_id, revision = _publish_plan(tasks, "single", session_id)
             return {
                 "task_plan": tasks,
+                "task_meta": _meta_for(tasks),
                 "plan_tier": "single",
                 "plan_id": plan_id,
                 "plan_revision": revision,
+                "replan_count": replan_count,
+                "plan_feedback": "",
             }
 
         # 三档策略（agent-1.md §2.2）：单任务快速路径**不调模型**。
         # 只有串行分解/并行扇出才需要 medium 模型生成本结构化计划。
         tier = classify_plan_tier(request)
-        if tier == "single":
+        if tier == "single" and not feedback:
             tasks = _single(request)
             plan_id, revision = _publish_plan(tasks, "single", session_id)
             return {
                 "task_plan": tasks,
+                "task_meta": _meta_for(tasks),
                 "plan_tier": "single",
                 "plan_id": plan_id,
                 "plan_revision": revision,
+                "replan_count": replan_count,
+                "plan_feedback": "",
             }
 
         usage: dict[str, Any] = {}
@@ -278,10 +314,13 @@ def make_plan_node(
             plan_id, revision = _publish_plan(tasks, "single", session_id)
             return {
                 "task_plan": tasks,
+                "task_meta": _meta_for(tasks),
                 "plan_tier": "single",
                 "plan_id": plan_id,
                 "plan_revision": revision,
                 "token_usage": usage,
+                "replan_count": replan_count,
+                "plan_feedback": "",
             }
 
         tasks = [
@@ -303,10 +342,13 @@ def make_plan_node(
         # 计划生成成功：携带档位（parallel 需 Step 3 门禁后才会真正扇出）。
         return {
             "task_plan": tasks,
+            "task_meta": _meta_for(tasks),
             "plan_tier": tier,
             "plan_id": plan_id,
             "plan_revision": revision,
             "token_usage": usage,
+            "replan_count": replan_count,
+            "plan_feedback": "",
         }
 
     return plan_node

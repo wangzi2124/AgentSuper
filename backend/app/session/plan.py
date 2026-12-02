@@ -3,7 +3,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-CONTRACT_STATUSES = frozenset({"pending", "in_progress", "completed", "cancelled"})
+CONTRACT_STATUSES = frozenset(
+    {"pending", "in_progress", "completed", "failed", "cancelled"}
+)
 MAX_TODOS = 12
 
 _INTERNAL_TO_CONTRACT = {
@@ -13,11 +15,14 @@ _INTERNAL_TO_CONTRACT = {
     "running": "in_progress",
     "in_progress": "in_progress",
     "pending": "pending",
+    "blocked": "failed",
+    "failed": "failed",
 }
 _CONTRACT_TO_INTERNAL = {
     "pending": "pending",
     "in_progress": "pending",
     "completed": "done",
+    "failed": "failed",
     "cancelled": "done",
 }
 

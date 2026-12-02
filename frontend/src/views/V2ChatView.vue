@@ -837,6 +837,7 @@ const planProgress = computed(() => {
 function planStatusText(status: PlanStep['status']): string {
   if (status === 'completed') return '完成'
   if (status === 'in_progress') return '进行中'
+  if (status === 'failed') return '失败'
   if (status === 'cancelled') return '取消'
   return '待执行'
 }

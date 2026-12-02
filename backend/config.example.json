@@ -489,6 +489,10 @@
   // 示例：true 排障；false 关闭。
   "litellm_debug": true,
 
+  // 结构化记录每次发给模型的完整请求（messages/tools/params）到
+  // logs/model-requests_YYYYMMDD.jsonl；失败静默，不影响主流程。
+  "model_request_log": true,
+
   "litellm_local_model_cost_map": true,
 
   // LiteLLM Proxy 地址；空 = 直连各 Provider。

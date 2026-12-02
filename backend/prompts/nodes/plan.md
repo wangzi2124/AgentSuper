@@ -32,6 +32,7 @@
 - 简单问答/单一动作不需要拆分，返回 1 个子任务。
 - 不要臆造工具能力之外的子任务；不要让 `research` 承担写文件、`file` 承担联网检索。
 - 不得编造文件名、路径、来源或"用户之前提到"的内容；缺失信息由子 Agent 在执行时获取。
+- **`file` / `code` 任务必须在 `deliverable` 写明具体目标路径**（相对会话工作区的路径，例如 `novel-writing/SKILL.md`、`scripts/report.py`），不得只写"创建文件/生成产物"。路径可由任务语义推导（如"小说 skill" → `novel-writing/SKILL.md`），不要凭空引用不存在的既有文件。
 - 子任务数量上限 5；能 1 个完成就不拆 2 个。
 
 ## 输出格式（仅输出 JSON 数组，不要解释）
@@ -39,6 +40,6 @@
 ```json
 [
   {"id": "t1", "agent": "research", "objective": "…", "context": "…", "deliverable": "…"},
-  {"id": "t2", "agent": "code", "objective": "…", "context": "…", "deliverable": "…"}
+  {"id": "t2", "agent": "file", "objective": "创建小说写作 skill", "context": "…", "deliverable": "novel-writing/SKILL.md（含 frontmatter 与正文）"}
 ]
 ```

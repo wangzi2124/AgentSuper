@@ -1022,12 +1022,30 @@ class ModelRuntime:
         if blocked:
             raise PermissionError(f"已阻止调用模型 provider（{blocked}）")
 
+    @staticmethod
+    def _log_request(kwargs: dict[str, Any], *, stream: bool, where: str) -> None:
+        """结构化记录一次出站请求（messages/tools/params）；失败静默。"""
+        try:
+            from observability.request_log import log_model_request
+
+            log_model_request(
+                model=str(kwargs.get("model") or ""),
+                messages=kwargs.get("messages") or [],
+                tools=kwargs.get("tools"),
+                params=kwargs,
+                stream=stream,
+                where=where,
+            )
+        except Exception:  # noqa: BLE001 - 观测不得影响调用
+            pass
+
     def complete(
         self, messages: list[Any], *, tools: list[dict] | None = None, **kwargs: Any
     ) -> ChatResult:
         self._assert_provider_allowed()
         call_kwargs, endpoint, fit = self._transport_kwargs(messages, tools)
         call_kwargs.update(kwargs)
+        self._log_request(call_kwargs, stream=False, where="runtime.complete")
         try:
             resp = litellm.completion(**call_kwargs)
         except Exception as exc:  # noqa: BLE001
@@ -1035,6 +1053,7 @@ class ModelRuntime:
             if retry is None:
                 raise
             call_kwargs, endpoint, fit = retry
+            self._log_request(call_kwargs, stream=False, where="runtime.complete.retry")
             resp = litellm.completion(**call_kwargs)
         result = parse_response(resp, str(call_kwargs.get("model", "")))
         self._record_usage(endpoint, fit, result.usage)
@@ -1045,6 +1064,7 @@ class ModelRuntime:
     ) -> ChatResult:
         call_kwargs, endpoint, fit = self._transport_kwargs(messages, tools)
         call_kwargs.update(kwargs)
+        self._log_request(call_kwargs, stream=False, where="runtime.acomplete")
         try:
             resp = await litellm.acompletion(**call_kwargs)
         except Exception as exc:  # noqa: BLE001
@@ -1054,6 +1074,7 @@ class ModelRuntime:
             if retry is None:
                 raise
             call_kwargs, endpoint, fit = retry
+            self._log_request(call_kwargs, stream=False, where="runtime.acomplete.retry")
             resp = await litellm.acompletion(**call_kwargs)
         result = parse_response(resp, str(call_kwargs.get("model", "")))
         self._record_usage(endpoint, fit, result.usage)

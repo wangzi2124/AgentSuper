@@ -399,7 +399,7 @@ export interface SessionStatusState {
 export interface PlanStep {
   id: string
   title: string
-  status: 'pending' | 'in_progress' | 'completed' | 'cancelled'
+  status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled'
   agent?: string | null
 }
 

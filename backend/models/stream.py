@@ -291,6 +291,20 @@ async def stream_chat(
         **extra,
     )
 
+    try:
+        from observability.request_log import log_model_request
+
+        log_model_request(
+            model=model,
+            messages=messages,
+            tools=tools,
+            params=base,
+            stream=True,
+            where="models.stream_chat",
+        )
+    except Exception:  # noqa: BLE001 - 观测不得影响调用
+        pass
+
     # [Ollama 工具轮次] 尝试流式路径：移除强制非流式，由 collect_stream + dialect 处理方言
     emitted = {"any": False}
 

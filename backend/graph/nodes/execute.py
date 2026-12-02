@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable
 
 from app.session import repository as repo
@@ -18,7 +19,14 @@ from prompts.assembly import compose_system
 from prompts.loader import model_id_of
 
 from ..events import push_event
-from .base import build_tool_defs, run_tool_loop
+from ..outcome import (
+    STATUS_COMPLETED,
+    evaluate_outcome,
+    infer_task_kind,
+    is_replannable,
+    task_fingerprint,
+)
+from .base import _MUTATING_TOOL_NAMES, build_tool_defs, run_tool_loop
 
 TOOL_SCOPE = "location"
 
@@ -179,6 +187,39 @@ def _multimodal_user_content(state: dict[str, Any]) -> list[dict[str, Any]] | No
     return None
 
 
+_SKILL_BLOCK_RE = re.compile(
+    r"\[(?:技能指令|插件指令)[：:].*?\[(?:技能指令|插件指令)结束\]",
+    re.DOTALL,
+)
+
+
+def _plain_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            str(block.get("text") or "") if isinstance(block, dict) else str(block)
+            for block in content
+        )
+    return ""
+
+
+def _instruction_context(state: dict[str, Any]) -> str:
+    """从当前用户消息里抽出技能/插件指令正文，作为子 Agent 的上下文信封。
+
+    子 Agent 只收到 `task.desc`，其中可能出现「遵循 writing-great-skills 规范」
+    这类引用，但指令正文只存在于父会话的当前 human 消息里 —— 不补回就会让子
+    Agent 反复 grep 找不到规范。这里把注入的指令块原样传给子 Agent。
+    """
+    for msg in reversed(state.get("messages") or []):
+        if getattr(msg, "type", None) in ("human", "user"):
+            text = _plain_text(getattr(msg, "content", ""))
+            blocks = _SKILL_BLOCK_RE.findall(text)
+            if blocks:
+                return "\n\n".join(dict.fromkeys(blocks))
+    return ""
+
+
 def make_execute_node(
     model: TierModel | None = None,
     registry: ToolRegistry | None = None,
@@ -239,12 +280,23 @@ def make_execute_node(
             plan = tasks_from_steps(stored["steps"])
             revision = int(stored["revision"])
             tier = str(stored.get("tier") or "") or tier
-        pending = [t for t in plan if t.get("status") != "done"]
+        pending = [
+            t
+            for t in plan
+            if str(t.get("status") or "pending")
+            in ("pending", "in_progress", "running")
+        ]
         if not pending:
             return {}
 
         task = pending[0]
         task_id = str(task.get("id") or "t?")
+        task_meta = dict(state.get("task_meta") or {})
+        meta = dict(task_meta.get(task_id) or {})
+        kind = str(meta.get("kind") or infer_task_kind(task))
+        fingerprint = str(meta.get("fingerprint") or task_fingerprint(task, kind=kind))
+        attempts = int(meta.get("attempts") or 0)
+        max_attempts = 1
 
         def _emit_plan_status(status: str) -> None:
             nonlocal revision, tier
@@ -278,6 +330,29 @@ def make_execute_node(
                 }
             )
 
+        if attempts >= max_attempts:
+            # Progress Guard：同一任务（指纹不变）已执行过，禁止无新信息地再跑一次。
+            for t in plan:
+                if t.get("id") == task_id:
+                    t["status"] = "blocked"
+            meta.update(error_class="retry_blocked")
+            task_meta[task_id] = meta
+            _emit_plan_status("failed")
+            return {
+                "task_plan": plan,
+                "plan_id": plan_id,
+                "plan_revision": revision,
+                "current_task_id": task_id,
+                "task_meta": task_meta,
+                "sub_results": dict(state.get("sub_results") or {}),
+                "draft_output": str(meta.get("last_text") or ""),
+                "action_not_executed": True,
+                "plan_feedback": "",
+            }
+
+        attempts += 1
+        meta["attempts"] = attempts
+        task_meta[task_id] = meta
         _emit_plan_status("in_progress")
         user_blocks = _multimodal_user_content(state)
         image_turn = bool(user_blocks) and _has_image_block(user_blocks)
@@ -349,6 +424,33 @@ def make_execute_node(
         attachment_ctx = str(state.get("attachment_context") or "").strip()
         if attachment_ctx:
             messages.append({"role": "user", "content": attachment_ctx})
+        # Context Envelope：子 Agent 只拿 task.desc，技能/插件指令正文只存在于
+        # 父会话当前 human 消息里。不补回会让子 Agent 反复检索「找不到规范」。
+        instruction_ctx = _instruction_context(state)
+        if instruction_ctx and instruction_ctx not in str(task.get("desc") or ""):
+            messages.append(
+                {"role": "user", "content": f"【本轮适用的技能/插件指令】\n{instruction_ctx}"}
+            )
+        task_context = str(task.get("context") or "").strip()
+        deliverable = str(task.get("deliverable") or "").strip()
+        if task_context or deliverable:
+            envelope = []
+            if task_context:
+                envelope.append(f"任务上下文：\n{task_context}")
+            if deliverable:
+                envelope.append(f"交付物要求：\n{deliverable}")
+            messages.append({"role": "user", "content": "\n\n".join(envelope)})
+        if kind == "file":
+            workspace = str(
+                state.get("workspace") or state.get("directory") or ""
+            ).strip()
+            directive = (
+                "【执行要求】直接在会话工作区内创建/写入目标文件并确认结果；"
+                "不要为查找规范而反复检索代码库。若任务未给出路径，使用工作区内合理路径。"
+            )
+            if workspace:
+                directive += f"\n会话工作区根目录：{workspace}"
+            messages.append({"role": "user", "content": directive})
         task_user: dict[str, Any] = {"role": "user", "content": task.get("desc", "")}
         if current_user_id:
             task_user["_id"] = current_user_id
@@ -382,22 +484,51 @@ def make_execute_node(
         finally:
             reset_agent_policy(policy_token)
 
-        action_not_executed = bool(result.get("action_not_executed"))
-        if not action_not_executed:
+        outcome = evaluate_outcome(
+            result, {**task, "kind": kind}, _MUTATING_TOOL_NAMES
+        )
+        status = str(outcome.get("status") or "")
+        error_class = str(outcome.get("error_class") or "")
+        text = str(outcome.get("text") or result.get("text") or "")
+        action_not_executed = status != STATUS_COMPLETED and error_class == "action_not_executed"
+        if status == STATUS_COMPLETED:
             for t in plan:
                 if t.get("id") == task_id:
                     t["status"] = "done"
             _emit_plan_status("completed")
+        else:
+            internal = "blocked" if status == "blocked" else "failed"
+            for t in plan:
+                if t.get("id") == task_id:
+                    t["status"] = internal
+            _emit_plan_status("failed")
+        meta.update(
+            attempts=attempts,
+            kind=kind,
+            fingerprint=fingerprint,
+            error_class=error_class,
+            last_text=text,
+        )
+        task_meta[task_id] = meta
+        plan_feedback = ""
+        replan_count = int(state.get("replan_count", 0) or 0)
+        if status != STATUS_COMPLETED and is_replannable(error_class) and replan_count < 1:
+            plan_feedback = (
+                f"子任务「{task.get('desc') or task_id}」未能完成（{error_class}）："
+                f"{(text or '无输出').strip()[:400]}"
+            )
         sub_results = dict(state.get("sub_results") or {})
-        sub_results[task_id] = result["text"]
+        sub_results[task_id] = text
         return {
             "task_plan": plan,
             "plan_id": plan_id,
             "plan_revision": revision,
             "current_task_id": task_id,
+            "task_meta": task_meta,
             "sub_results": sub_results,
-            "draft_output": result["text"],
+            "draft_output": text,
             "action_not_executed": action_not_executed,
+            "plan_feedback": plan_feedback,
             "tool_rounds": state.get("tool_rounds", 0) + result["rounds"],
             "token_usage": result.get("usage") or {},
             "messages": _tool_history_to_lc(result.get("tool_history") or []),

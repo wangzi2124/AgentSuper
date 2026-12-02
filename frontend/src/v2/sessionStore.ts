@@ -9,9 +9,11 @@ import {
   listMessages,
   listPermissions,
   prompt as promptApi,
+  replaySessionEvents,
   replaySessionEventsPage,
 } from '../api/v2'
 import type {
+  FormInfo,
   InboxInfo,
   PromptInput,
   PlanUpdatedData,
@@ -157,7 +159,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
         inbox,
         permissions,
         forms: forms.filter(
-          (form) => form.state === 'pending' && (resolvedForms[form.id] ?? -1) < form.revision,
+          (form: FormInfo) => form.state === 'pending' && (resolvedForms[form.id] ?? -1) < form.revision,
         ),
         plan: info.status === 'busy' || info.status === 'retry'
           ? (plan ? _livePlan(plan) : null)

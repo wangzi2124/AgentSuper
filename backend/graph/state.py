@@ -25,6 +25,12 @@ class AgentState(TypedDict, total=False):
     plan_id: str
     plan_revision: int
     current_task_id: str
+    # 任务级执行元数据（id → kind/attempts/fingerprint/error_class/last_text）。
+    # 与契约 steps 分离，避免污染 plan_updated 的 StrictModel。
+    task_meta: Annotated[dict[str, dict[str, Any]], merge_dicts]
+    # 规划器重规划反馈（仅 blocked 且可重规划时写入）。
+    plan_feedback: str
+    replan_count: int
     fanout_count: Annotated[int, add_ints]
     budget_total: float
     sub_results: Annotated[dict[str, str], merge_dicts]

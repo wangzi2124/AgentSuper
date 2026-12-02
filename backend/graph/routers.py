@@ -95,16 +95,23 @@ def route_after_supervisor(state: dict[str, Any]) -> str:
         return "recall"
 
     plan = state.get("task_plan") or []
-    pending = [t for t in plan if t.get("status") != "done"]
-
     if not plan:
         return "plan"
 
+    # 只有「待办/进行中」才可执行；blocked/failed/done/cancelled 一律不再派发。
+    pending = [
+        t
+        for t in plan
+        if str(t.get("status") or "pending") in ("pending", "in_progress", "running")
+    ]
     if pending:
         return "execute"
 
-    if state.get("sub_results") or state.get("draft_output"):
-        return "synthesize"
+    # 无待办：执行节点显式写入 plan_feedback 时，允许带失败原因重规划一次；
+    # 否则直接收尾（诚实说明原因），绝不重派同一任务。
+    feedback = str(state.get("plan_feedback") or "").strip()
+    if feedback and int(state.get("replan_count", 0) or 0) < 1:
+        return "plan"
 
     return "synthesize"
 

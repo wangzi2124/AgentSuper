@@ -522,7 +522,7 @@ class InboxDeliveryChangedData(StrictModel):
 class PlanStep(StrictModel):
     id: str
     title: str
-    status: Literal["pending", "in_progress", "completed", "cancelled"] = "pending"
+    status: Literal["pending", "in_progress", "completed", "failed", "cancelled"] = "pending"
     agent: str | None = None
 
 

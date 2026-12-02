@@ -387,6 +387,9 @@ class Settings(BaseSettings):
 
     # ── LiteLLM / 可观测性 ──
     litellm_debug: bool = True
+    # 结构化记录每次发给模型的完整请求（messages/tools/params）到
+    # logs/model-requests_YYYYMMDD.jsonl；失败静默。
+    model_request_log: bool = True
     litellm_local_model_cost_map: bool = True
     # LiteLLM 代理模式地址与 key；为空则直连 Provider。
     litellm_proxy_url: str = ""
