@@ -9,7 +9,7 @@ import {
   listMessages,
   listPermissions,
   prompt as promptApi,
-  replaySessionEvents,
+  replaySessionEventsPage,
 } from '../api/v2'
 import type {
   InboxInfo,
@@ -29,6 +29,15 @@ import {
 } from './runtime'
 
 const ERROR_DISMISS_MS = 15_000
+const REPLAY_PAGE_LIMIT = 500
+const REPLAY_MAX_PAGES = 20
+const TERMINAL_EVENT_TYPES = new Set([
+  'session.execution.succeeded',
+  'session.execution.failed',
+  'session.execution.interrupted',
+  'session.compaction.ended',
+  'session.compaction.failed',
+])
 const errorDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 function _livePlan(plan: PlanUpdatedData): LivePlan {
@@ -85,6 +94,22 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     runtimes.value[runtime.id] = runtime
   }
 
+  async function replayFromCursor(sessionId: string, cursor: number): Promise<V2SessionRuntime | undefined> {
+    const runtime = runtimes.value[sessionId]
+    if (!runtime?.hydrated) return hydrate(sessionId)
+    let next = runtime
+    let afterSeq = cursor
+    for (let page = 0; page < REPLAY_MAX_PAGES; page += 1) {
+      const { events, cursor: nextCursor } = await replaySessionEventsPage(sessionId, afterSeq, REPLAY_PAGE_LIMIT)
+      for (const event of events) next = applyV2Event(next, event)
+      setRuntime(next)
+      if (nextCursor.next == null) return next
+      if (nextCursor.next <= afterSeq) return hydrate(sessionId)
+      afterSeq = nextCursor.next
+    }
+    return hydrate(sessionId)
+  }
+
   function apply(event: V2Event): void {
     const sessionId = eventSessionId(event)
     if (!sessionId) return
@@ -98,14 +123,10 @@ export const useV2SessionStore = defineStore('v2Session', () => {
       return
     }
     setRuntime(applyV2Event(runtime, event))
-    if (
-      event.type === 'session.execution.succeeded' ||
-      event.type === 'session.execution.failed' ||
-      event.type === 'session.execution.interrupted' ||
-      event.type === 'session.compaction.ended' ||
-      event.type === 'session.compaction.failed'
-    ) {
-      void hydrate(sessionId)
+    if (TERMINAL_EVENT_TYPES.has(event.type)) {
+      const cursor = runtimes.value[sessionId]?.lastDurableSeq ?? 0
+      if (cursor > 0) void replayFromCursor(sessionId, cursor).catch(() => { void hydrate(sessionId) })
+      else void hydrate(sessionId)
     }
   }
 

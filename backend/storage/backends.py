@@ -1,4 +1,4 @@
-"""SQLite / MySQL / PostgreSQL 统一后端层。
+﻿"""SQLite / MySQL / PostgreSQL 统一后端层。
 
 设计要点：
 - `active_kind()` 从 settings 取 db_type；sqlite 走各子系统原生 sqlite3 路径（零回归），
@@ -285,6 +285,23 @@ def make_sqlite_conn(
         conn.execute("PRAGMA journal_mode = WAL")
     if busy_timeout:
         conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout)}")
+    try:
+        from config import get_settings
+        cfg = get_settings()
+        sync = str(getattr(cfg, "sqlite_synchronous", "NORMAL") or "NORMAL").upper()
+        if sync in {"OFF", "NORMAL", "FULL", "EXTRA"}:
+            conn.execute(f"PRAGMA synchronous = {sync}")
+        temp_store = str(getattr(cfg, "sqlite_temp_store", "MEMORY") or "MEMORY").upper()
+        if temp_store in {"DEFAULT", "FILE", "MEMORY"}:
+            conn.execute(f"PRAGMA temp_store = {temp_store}")
+        cache_kb = int(getattr(cfg, "sqlite_cache_size_kb", 64000) or 0)
+        if cache_kb > 0:
+            conn.execute(f"PRAGMA cache_size = {-cache_kb}")
+        mmap = int(getattr(cfg, "sqlite_mmap_size", 0) or 0)
+        if mmap > 0:
+            conn.execute(f"PRAGMA mmap_size = {mmap}")
+    except Exception:  # noqa: BLE001 - settings may be unavailable in isolated tools
+        pass
     if schema_ddl:
         conn.executescript(schema_ddl)
     return conn

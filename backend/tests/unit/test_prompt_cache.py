@@ -51,9 +51,24 @@ def test_volatile_turn_context_stays_after_stable_head():
         memory="MEMORY",
         rag="RAG",
         extra="SKILLS",
+        instructions="INST",
     )
     assert volatile.startswith(head)
     assert volatile[len(head):].lstrip().startswith("VISION")
+    assert volatile.index("[项目指令]") > volatile.index("SKILLS")
+
+
+def test_project_instructions_do_not_pollute_stable_head():
+    head = stable_head("file_agent", "openai/gpt-4o")
+    volatile = compose_system(
+        "file_agent",
+        "openai/gpt-4o",
+        extra="SKILLS",
+        instructions="PROJECT_ONLY",
+    )
+    assert "PROJECT_ONLY" not in head
+    assert volatile.startswith(head)
+    assert volatile.index("[项目指令]") > volatile.index("SKILLS")
 
 
 def test_prompt_loader_memoizes_and_reloads_on_mtime(tmp_path):
@@ -77,12 +92,14 @@ def test_compose_system_keeps_stable_head_first():
         memory="MEM",
         rag="RAG",
         extra="SKILLS",
+        instructions="INST",
     )
     assert text.startswith("HEAD")
     assert text.index("VISION") > text.index("HEAD")
     assert text.index("MEM") > text.index("VISION")
     assert text.index("RAG") > text.index("MEM")
     assert text.index("SKILLS") > text.index("RAG")
+    assert text.index("[项目指令]") > text.index("SKILLS")
 
 
 def test_anthropic_hints_mark_system_and_latest_user_only():

@@ -291,16 +291,39 @@ export async function listForms(
   return unwrap<FormInfo[]>(payload)
 }
 
-export async function replaySessionEvents(
+export interface ReplayEventsResponse {
+  events: V2Event[]
+  cursor: { after_seq: number; next: number | null }
+}
+
+export async function replaySessionEventsPage(
   sessionId: string,
-  afterSeq: number = 0,
-  limit: number = 500,
-): Promise<V2Event[]> {
+  afterSeq = 0,
+  limit = 500,
+): Promise<ReplayEventsResponse> {
   const query = `?after_seq=${afterSeq}&limit=${limit}`
-  const payload = await apiRequest<unknown>(
+  const payload = await apiRequest<{ data?: V2Event[]; cursor?: { after_seq?: number; next?: number | null } } | V2Event[]>(
     `${BASE}/session/${encodeURIComponent(sessionId)}/event/replay${query}`,
   )
-  return unwrap<V2Event[]>(payload)
+  if (Array.isArray(payload)) {
+    return { events: payload, cursor: { after_seq: afterSeq, next: null } }
+  }
+  return {
+    events: Array.isArray(payload?.data) ? payload.data : [],
+    cursor: {
+      after_seq: Number(payload?.cursor?.after_seq ?? afterSeq),
+      next: payload?.cursor?.next == null ? null : Number(payload.cursor.next),
+    },
+  }
+}
+
+export async function replaySessionEvents(
+  sessionId: string,
+  afterSeq = 0,
+  limit = 500,
+): Promise<V2Event[]> {
+  const page = await replaySessionEventsPage(sessionId, afterSeq, limit)
+  return page.events
 }
 
 export async function replyForm(

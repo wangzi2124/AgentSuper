@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('../../../src/api/v2', () => ({
@@ -10,6 +10,7 @@ vi.mock('../../../src/api/v2', () => ({
   listPermissions: vi.fn(),
   prompt: vi.fn(),
   replaySessionEvents: vi.fn(async () => []),
+  replaySessionEventsPage: vi.fn(async (_id: string, afterSeq = 0) => ({ events: [], cursor: { after_seq: afterSeq, next: null } })),
 }))
 
 vi.mock('../../../src/v2/eventStream', () => ({
@@ -28,6 +29,7 @@ import {
   listInbox,
   listMessages,
   listPermissions,
+  replaySessionEventsPage,
 } from '../../../src/api/v2'
 import type { FormInfo, InboxInfo } from '../../../src/contracts/v2'
 import { useV2SessionStore } from '../../../src/v2/sessionStore'
@@ -67,28 +69,36 @@ describe('v2 session store inbox actions', () => {
     expect(store.getRuntime('s1')?.inbox).toEqual([])
   })
 
-  it('keeps the execution error visible after failure hydration', async () => {
+  it('keeps execution error after terminal replay catch-up', async () => {
     const store = useV2SessionStore()
     await store.hydrate('s1')
-    const callsBefore = vi.mocked(getSession).mock.calls.length
-    store.apply({
-      id: 'fail1',
-      created: Date.now(),
-      type: 'session.execution.failed',
-      data: {
-        session_id: 's1',
-        error: {
-          type: 'execution_error',
-          message: 'OpenAI 账户额度已用尽：请前往 billing 充值后重试。',
-        },
-      },
-    } as never)
-    expect(store.getRuntime('s1')?.error?.message).toContain('额度已用尽')
-    await vi.waitFor(() => {
-      expect(vi.mocked(getSession).mock.calls.length).toBeGreaterThan(callsBefore)
+    store.getRuntime('s1')!.lastDurableSeq = 5
+    vi.mocked(listMessages).mockClear()
+    vi.mocked(replaySessionEventsPage).mockResolvedValue({
+      events: [{
+        id: 'dur5', created: Date.now(), type: 'session.execution.failed',
+        durable: { aggregate_id: 's1', seq: 5, version: 2 },
+        data: { session_id: 's1', error: { type: 'execution_error', message: 'OpenAI 账户额度已用尽，请充值后重试' } },
+      }] as never,
+      cursor: { after_seq: 5, next: null },
     })
+    store.apply({
+      id: 'fail1', created: Date.now(), type: 'session.execution.failed',
+      data: { session_id: 's1', error: { type: 'execution_error', message: 'OpenAI 账户额度已用尽，请充值后重试' } },
+    } as never)
+    await vi.waitFor(() => { expect(replaySessionEventsPage).toHaveBeenCalled() })
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(store.getRuntime('s1')?.error?.message).toContain('额度已用尽')
+    expect(store.getRuntime('s1')?.error?.message).toContain('额度已用')
+    expect(listMessages).not.toHaveBeenCalled()
+  })
+  it('falls back to full hydrate when replay pagination is stuck', async () => {
+    const store = useV2SessionStore()
+    await store.hydrate('s1')
+    store.getRuntime('s1')!.lastDurableSeq = 5
+    vi.mocked(replaySessionEventsPage).mockResolvedValue({ events: [], cursor: { after_seq: 5, next: 5 } })
+    vi.mocked(getSession).mockClear()
+    store.apply({ id: 'ok1', created: Date.now(), type: 'session.execution.succeeded', data: { session_id: 's1' } } as never)
+    await vi.waitFor(() => { expect(getSession).toHaveBeenCalled() })
   })
 
   it('auto-dismisses the execution error after 15 seconds and resets on a new failure', async () => {
@@ -98,7 +108,7 @@ describe('v2 session store inbox actions', () => {
       type: 'session.execution.failed',
       data: {
         session_id: 's1',
-        error: { type: 'execution_error', message: 'OpenAI 账户额度已用尽，请充值。' },
+        error: { type: 'execution_error', message: 'OpenAI 账户额度已用尽，请充值后重试' },
       },
     } as never)
     vi.useFakeTimers()
@@ -106,12 +116,12 @@ describe('v2 session store inbox actions', () => {
       const store = useV2SessionStore()
       await store.hydrate('s1')
       store.apply(failure('fail_a'))
-      expect(store.getRuntime('s1')?.error?.message).toContain('额度已用尽')
+      expect(store.getRuntime('s1')?.error?.message).toContain('额度已用')
 
       await vi.advanceTimersByTimeAsync(14_000)
       store.apply(failure('fail_b'))
       await vi.advanceTimersByTimeAsync(14_000)
-      expect(store.getRuntime('s1')?.error?.message).toContain('额度已用尽')
+      expect(store.getRuntime('s1')?.error?.message).toContain('额度已用')
 
       await vi.advanceTimersByTimeAsync(1_000)
       expect(store.getRuntime('s1')?.error).toBeNull()
@@ -169,3 +179,4 @@ describe('v2 session store inbox actions', () => {
     expect(store.getRuntime('s1')?.forms).toEqual([])
   })
 })
+

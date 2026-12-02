@@ -734,3 +734,4 @@
   // HuggingFace 站点地址（可换成镜像）。
   "huggingface_endpoint": "https://huggingface.co"
 }
+
