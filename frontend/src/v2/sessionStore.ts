@@ -126,9 +126,16 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     }
     setRuntime(applyV2Event(runtime, event))
     if (TERMINAL_EVENT_TYPES.has(event.type)) {
-      const cursor = runtimes.value[sessionId]?.lastDurableSeq ?? 0
-      if (cursor > 0) void replayFromCursor(sessionId, cursor).catch(() => { void hydrate(sessionId) })
-      else void hydrate(sessionId)
+      if (event.type === 'session.execution.succeeded') {
+        // 成功终态必须以权威消息为准重新 hydrate：实时回合把工具轮与最终答案合并在
+        // 同一条活动 assistant 上，完成后该条含 tool part 会被时间线过滤；只 replay
+        // 事件不会拉取投影后的最终答案消息，导致“任务完成后空白，刷新才出现”。
+        void hydrate(sessionId).catch(() => {})
+      } else {
+        const cursor = runtimes.value[sessionId]?.lastDurableSeq ?? 0
+        if (cursor > 0) void replayFromCursor(sessionId, cursor).catch(() => { void hydrate(sessionId) })
+        else void hydrate(sessionId)
+      }
     }
   }
 

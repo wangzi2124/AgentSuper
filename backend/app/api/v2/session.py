@@ -381,7 +381,10 @@ def _messages_v2(session_id: str, *, limit: int, order: str, type_filter: str | 
             out.append(mapped)
     if order == "desc":
         out.reverse()
-    return out[: max(1, int(limit))]
+    if len(out) > limit:
+        # 聊天窗口取“最新 limit 条”：asc 丢弃最旧、desc 丢弃最旧（保持各自顺序）。
+        out = out[-limit:] if order == "asc" else out[:limit]
+    return out
 
 
 @router.post("/session")

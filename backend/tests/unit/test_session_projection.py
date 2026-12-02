@@ -60,6 +60,27 @@ def test_projection_is_idempotent_and_keeps_tool_parts(tmp_path):
     assert parts[0].data["args"] == {"path": "secret.txt"}
 
 
+def test_projection_persists_assistant_text_part(tmp_path):
+    """最终答案必须落 text part：v2 时间线按 parts 渲染，否则完成后空白。"""
+    sid = _session(tmp_path)
+    projector.project_checkpoint_messages(sid, _messages())
+
+    def _text_parts() -> list:
+        return [
+            p
+            for p in repository.list_parts("am_final")
+            if p.session_id == sid and p.type == "text"
+        ]
+
+    text_parts = _text_parts()
+    assert len(text_parts) == 1
+    assert text_parts[0].data["text"] == "done"
+
+    # 幂等：重复投影不产生重复 text part。
+    projector.project_checkpoint_messages(sid, _messages())
+    assert len(_text_parts()) == 1
+
+
 def test_rebuild_restores_native_tool_pairing(tmp_path):
     sid = _session(tmp_path)
     projector.project_checkpoint_messages(sid, _messages())

@@ -163,6 +163,17 @@ def project_checkpoint_messages(
         written += 1
 
         if msg_type == "assistant":
+            # 助手正文也要落 part：前端 v2 时间线按 parts 渲染，只写 tool part 会让
+            # 最终答案在「回合结束/刷新前的权威快照」里变成空白。
+            text = str(data.get("content") or "").strip()
+            if text:
+                repository.upsert_part(
+                    session_id,
+                    mid,
+                    f"{session_id}__{mid}__text",
+                    "text",
+                    {"text": text},
+                )
             for call in data.get("tool_calls") or []:
                 call_id = str(call.get("id") or "")
                 fn = call.get("function") if isinstance(call.get("function"), dict) else {}
