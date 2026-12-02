@@ -47,4 +47,6 @@ dependencies = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "playwright>=1.65.0",
+    "pytest-cov>=7.1.0",
+    "langfuse>=2.60.10,<3",
 ]
