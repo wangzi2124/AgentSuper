@@ -11,7 +11,7 @@ import re
 from typing import Any, Callable
 
 from app.session import repository as repo
-from app.session.plan import plan_event_data, steps_from_tasks, tasks_from_steps
+from app.session.plan import merge_task_statuses, plan_event_data, steps_from_tasks
 from execution.tool_registry import ToolRegistry
 from harness.budget import BudgetLedger
 from models.router import TierModel, resolve_model
@@ -277,7 +277,7 @@ def make_execute_node(
         revision = int(state.get("plan_revision") or 0)
         tier = str(state.get("plan_tier") or "")
         if stored is not None and stored.get("steps"):
-            plan = tasks_from_steps(stored["steps"])
+            plan = merge_task_statuses(plan, stored["steps"])
             revision = int(stored["revision"])
             tier = str(stored.get("tier") or "") or tier
         pending = [

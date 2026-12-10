@@ -307,6 +307,37 @@ async def test_execute_emits_plan_progress_events(monkeypatch):
     assert out["plan_revision"] == 3
 
 
+async def test_execute_restores_status_without_dropping_task_context(monkeypatch):
+    stored = {
+        "session_id": "s1",
+        "plan_id": "plan_1",
+        "revision": 1,
+        "tier": "serial",
+        "steps": [
+            {"id": "t1", "title": "创建报告", "status": "pending", "agent": "file"},
+        ],
+    }
+    monkeypatch.setattr(execute_module.repo, "get_plan", lambda sid, pid=None: stored)
+    monkeypatch.setattr(execute_module.repo, "save_plan", lambda *args, **kwargs: True)
+    model = _CaptureModel()
+    node = make_execute_node(model, ToolRegistry(), system_prompt="SYS")
+    task = {
+        "id": "t1",
+        "desc": "创建报告",
+        "agent": "file",
+        "context": "从源文件提取数据",
+        "deliverable": "reports/summary.md",
+        "status": "pending",
+    }
+    out = await node(_plan_state(task_plan=[task]))
+
+    sent = "\n".join(str(message.get("content")) for message in model.calls[0])
+    assert "从源文件提取数据" in sent
+    assert "reports/summary.md" in sent
+    assert out["task_plan"][0]["context"] == "从源文件提取数据"
+    assert out["task_plan"][0]["deliverable"] == "reports/summary.md"
+
+
 async def test_execute_progress_uses_latest_todo_revision(monkeypatch):
     stored = {
         "session_id": "s1",

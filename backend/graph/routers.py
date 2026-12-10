@@ -197,6 +197,7 @@ def route_after_plan(state: dict[str, Any]) -> Any:
                 "agent": t.get("agent"),
                 "desc": t.get("desc") or t.get("objective") or "",
                 "context": t.get("context") or "",
+                "deliverable": t.get("deliverable") or "",
             },
         )
         for i, t in enumerate(agent_tasks)

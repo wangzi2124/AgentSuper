@@ -88,6 +88,11 @@ async def test_parallel_plan_decomposes_and_merges(tmp_path, monkeypatch):
     assert "sub_results" in out and "t1" in out["sub_results"] and "t2" in out["sub_results"]
     assert "file 输出" in out["final_output"]
     assert "research 输出" in out["final_output"]
+    assert {task["id"]: task["status"] for task in out["task_plan"]} == {
+        "t1": "done",
+        "t2": "done",
+    }
+    assert out["task_statuses"] == {"t1": "completed", "t2": "completed"}
     assert out["iteration_count"] == 1  # plan → parallel_worker(×N) → synthesize → memory_store(END)
 
 

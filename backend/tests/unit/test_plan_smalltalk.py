@@ -5,6 +5,7 @@ from langchain_core.messages import HumanMessage
 from graph.nodes.plan import SMALLTALK_REPLIES, classify_smalltalk, make_plan_node
 from graph.nodes.synthesize import make_synthesize_node
 from graph.routers import route_after_plan, route_after_supervisor
+from prompts.loader import PromptLoader
 
 GREETINGS = [
     "你好",
@@ -70,6 +71,16 @@ def test_classify_greetings():
 def test_classify_tasks_unaffected():
     for t in TASKS:
         assert classify_smalltalk(t) is None, t
+
+
+def test_plan_prompt_has_no_concrete_unrelated_task_example():
+    prompt = PromptLoader().load(
+        "nodes/plan.md",
+        content="清空 test.txt 再写入冒泡排序",
+    )
+    assert "小说写作" not in prompt
+    assert "先清空再写入同一文件" in prompt
+    assert "不得照抄格式示例" in prompt
 
 
 async def test_plan_short_circuits_greeting():

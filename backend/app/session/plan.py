@@ -61,6 +61,20 @@ def tasks_from_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return tasks
 
 
+def merge_task_statuses(
+    tasks: list[dict[str, Any]], steps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Merge UI snapshot statuses into execution tasks without dropping task data."""
+    snapshot_tasks = tasks_from_steps(steps)
+    status_by_id = {task["id"]: task["status"] for task in snapshot_tasks}
+    merged = [dict(task) for task in tasks]
+    for task in merged:
+        task_id = str(task.get("id") or "")
+        if task_id in status_by_id:
+            task["status"] = status_by_id[task_id]
+    return merged
+
+
 def normalize_todos(
     raw: Any,
     previous: list[dict[str, Any]] | None = None,

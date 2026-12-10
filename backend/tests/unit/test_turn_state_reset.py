@@ -19,6 +19,12 @@ def test_initial_state_overwrites_sub_results():
     assert state["sub_results"].value == {}
 
 
+def test_initial_state_overwrites_parallel_task_statuses():
+    state = initial_state("第二轮", "u1")
+    assert isinstance(state["task_statuses"], Overwrite)
+    assert state["task_statuses"].value == {}
+
+
 def test_initial_state_replaces_messages_with_db_history():
     history = [
         HumanMessage(content="old q", id="um1"),

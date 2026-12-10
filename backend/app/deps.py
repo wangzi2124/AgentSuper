@@ -48,7 +48,7 @@ from graph.nodes.base import content_text
 from graph.subagent import SUBAGENTS
 from harness.kernel import TurnHarness
 from harness.switch import ModelSwitchError, SwitchDeps, SwitchService
-from models.router import reset_request_model, set_request_model
+from models.router import get_model, reset_request_model, set_request_model
 from observability.metrics import MetricsRecorder, get_recorder
 
 logger = logging.getLogger(__name__)
@@ -426,6 +426,7 @@ def initial_state(
         # checkpoint 里的结果合并（空字典是 no-op），导致新一轮 synthesize 取到
         # 旧答案。用 Overwrite 绕过 reducer 强制清空。
         "sub_results": Overwrite({}),
+        "task_statuses": Overwrite({}),
         "draft_output": "",
         "final_output": "",
         "model": str(model or ""),
@@ -2533,6 +2534,7 @@ def build_context(
     graph = build_main_graph(
         model=model, registry=registry, vfs=vfs, retrieve=retrieve, reranker=reranker,
         checkpointer=checkpointer, store=memory_store,
+        synthesize_model=get_model("simple", max_tokens=800),
     )
     # 并发上限统一读 Settings（与 session.db 连接池 sizing 同源）；
     # 此前直接 os.environ.get("MAX_CONCURRENT_AGENTS") 会造成双真相源漂移。

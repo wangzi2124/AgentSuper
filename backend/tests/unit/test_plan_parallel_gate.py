@@ -86,6 +86,29 @@ def test_route_returns_sends_when_enabled(monkeypatch):
     result = route_after_plan(_state())
     assert isinstance(result, list) and len(result) == 2
     assert all(getattr(s, "node", "") == "parallel_worker" for s in result)
+    assert result[0].arg["deliverable"] == ""
+
+
+def test_route_passes_deliverable_to_parallel_worker(monkeypatch):
+    from config import settings
+
+    monkeypatch.setattr(settings, "plan_parallel_enabled", True)
+    monkeypatch.setattr(settings, "plan_max_fanout_calls", 2)
+    monkeypatch.setattr(settings, "plan_fanout_min_budget", 0.0)
+    state = _state(
+        task_plan=[
+            {
+                "id": "t1",
+                "agent": "file",
+                "desc": "写报告",
+                "deliverable": "reports/out.md",
+                "status": "pending",
+            },
+            {"id": "t2", "agent": "research", "desc": "查资料", "status": "pending"},
+        ]
+    )
+    result = route_after_plan(state)
+    assert result[0].arg["deliverable"] == "reports/out.md"
 
 
 def test_route_serial_when_disabled(monkeypatch):

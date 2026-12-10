@@ -86,7 +86,11 @@ def make_parallel_worker_node(runner: Callable[..., Any]) -> Callable[[dict[str,
         agent = payload.get("agent") or "file"
         desc = payload.get("desc") or ""
         context = payload.get("context") or ""
+        deliverable = str(payload.get("deliverable") or "").strip()
+        if deliverable:
+            context = f"{context.rstrip()}\n\n交付物要求：\n{deliverable}".strip()
         usage: dict[str, Any] = {}
+        status = "completed"
         try:
             res = await runner(agent, desc, context)
             if isinstance(res, dict):
@@ -97,8 +101,10 @@ def make_parallel_worker_node(runner: Callable[..., Any]) -> Callable[[dict[str,
         except Exception as exc:  # noqa: BLE001
             logger.warning("subagent %s failed: %s", agent, exc)
             text = f"(子任务 {tid} 失败：{exc})"
+            status = "failed"
         return {
             "sub_results": {tid: text},
+            "task_statuses": {tid: status},
             "token_usage": usage,
             "fanout_count": 1,
         }

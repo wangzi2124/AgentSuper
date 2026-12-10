@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 KNOWN_AGENTS: tuple[str, ...] = ("research", "code", "file")
 KNOWN_SKILLS: tuple[str, ...] = ("rag", "web_search", "memory")
@@ -68,15 +71,50 @@ def parse_task_specs(text: str, *, default_agent: str = "") -> list[TaskSpec]:
         return []
 
     specs: list[TaskSpec] = []
-    for i, item in enumerate(data):
+    seen_content: set[tuple[str, str, str, str, tuple[str, ...]]] = set()
+    for item in data:
         if not isinstance(item, dict):
             continue
         spec = TaskSpec.from_dict(item)
-        if not spec.id:
-            spec.id = f"t{i + 1}"
+        spec.id = spec.id.strip()
+        spec.agent = spec.agent.strip()
+        spec.objective = spec.objective.strip()
+        if not spec.objective:
+            logger.warning("ignoring planned task without an objective")
+            continue
         if spec.agent not in KNOWN_AGENTS:
             spec.agent = default_agent
+        signature = (
+            spec.objective,
+            spec.agent,
+            spec.context.strip(),
+            spec.deliverable.strip(),
+            tuple(sorted(spec.skills)),
+        )
+        if signature in seen_content:
+            logger.warning("ignoring duplicate planned task: %s", spec.objective[:80])
+            continue
+        seen_content.add(signature)
         specs.append(spec)
+
+    reserved_ids = {spec.id for spec in specs if spec.id}
+    used_ids: set[str] = set()
+    for index, spec in enumerate(specs):
+        if not spec.id or spec.id in used_ids:
+            original_id = spec.id
+            suffix = index + 1
+            candidate = f"t{suffix}"
+            while candidate in reserved_ids or candidate in used_ids:
+                suffix += 1
+                candidate = f"t{suffix}"
+            spec.id = candidate
+            if original_id:
+                logger.warning(
+                    "duplicate planned task id %r reassigned to %r",
+                    original_id,
+                    spec.id,
+                )
+        used_ids.add(spec.id)
     return specs
 
 

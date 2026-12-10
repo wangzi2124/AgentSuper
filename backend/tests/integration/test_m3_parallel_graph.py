@@ -82,3 +82,27 @@ async def test_parallel_graph_captures_worker_exception():
     state = {"task_plan": [{"id": "t1", "agent": "code", "objective": "x"}]}
     out = await graph.ainvoke(state, config={"configurable": {"thread_id": "pg2"}})
     assert "失败：boom" in out["sub_results"]["t1"]
+
+
+@pytest.mark.asyncio
+async def test_dynamic_parallel_worker_passes_deliverable_and_reports_failure():
+    from graph.nodes.parallel import make_parallel_worker_node
+
+    seen = {}
+
+    async def runner(agent, task, context):
+        seen["context"] = context
+        raise RuntimeError("boom")
+
+    node = make_parallel_worker_node(runner)
+    out = await node(
+        {
+            "task_id": "t1",
+            "agent": "file",
+            "desc": "创建报告",
+            "context": "使用现有数据",
+            "deliverable": "reports/out.md",
+        }
+    )
+    assert "交付物要求：\nreports/out.md" in seen["context"]
+    assert out["task_statuses"] == {"t1": "failed"}

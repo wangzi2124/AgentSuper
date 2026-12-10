@@ -22,6 +22,7 @@
 2. **判断是否需要拆分**：
    - 简单问答或单一动作 → 只给 1 个子任务。
    - 多领域/多步骤 → 按可并行性拆 2–5 个。
+   - 对同一产物有先后依赖的动作（例如先清空再写入同一文件）必须合并为一个子任务，并在 objective 中保留操作顺序。
 3. **输出前自检**：每个子任务的 `objective`/`context` 是否都来自 `{{content}}` 的真实内容？是否有臆造的背景、文件或假设？
    - 有臆造 → 删除；上下文不足 → 在 `context` 中写"无额外上下文"，让子 Agent 自行获取。
 
@@ -29,17 +30,19 @@
 
 - 每个子任务必须自包含（子 Agent 看不到对话历史），`context` 只写 `{{content}}` 中**真实存在**的信息。
 - 只有真正可并行的独立子任务才拆分；强顺序依赖的合并为 1 个。
+- 任务内容必须只来自当前用户请求；不得照抄格式示例，也不得把示例内容、文件名、技能名或目标路径当成用户要求。
 - 简单问答/单一动作不需要拆分，返回 1 个子任务。
 - 不要臆造工具能力之外的子任务；不要让 `research` 承担写文件、`file` 承担联网检索。
 - 不得编造文件名、路径、来源或"用户之前提到"的内容；缺失信息由子 Agent 在执行时获取。
 - **`file` / `code` 任务必须在 `deliverable` 写明具体目标路径**（相对会话工作区的路径，例如 `novel-writing/SKILL.md`、`scripts/report.py`），不得只写"创建文件/生成产物"。路径可由任务语义推导（如"小说 skill" → `novel-writing/SKILL.md`），不要凭空引用不存在的既有文件。
 - 子任务数量上限 5；能 1 个完成就不拆 2 个。
 
-## 输出格式（仅输出 JSON 数组，不要解释）
+## 输出格式
 
-```json
-[
-  {"id": "t1", "agent": "research", "objective": "…", "context": "…", "deliverable": "…"},
-  {"id": "t2", "agent": "file", "objective": "创建小说写作 skill", "context": "…", "deliverable": "novel-writing/SKILL.md（含 frontmatter 与正文）"}
-]
-```
+仅输出 JSON 数组，不要解释。每个对象包含 `id`、`agent`、`objective`、`context`、`deliverable`：
+
+- `id`：计划内唯一的任务 ID。
+- `agent`：只能是 `research`、`code` 或 `file`。
+- `objective`：仅依据当前请求描述任务，并保留必要的操作顺序。
+- `context`：仅填写用户提供的相关信息；没有时填空字符串。
+- `deliverable`：用户要求产物的目标路径；没有产物时填空字符串。
