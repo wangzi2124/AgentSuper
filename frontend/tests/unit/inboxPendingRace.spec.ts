@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import type { InboxInfo, PromptInput, V2Event } from '@/contracts/v2'
@@ -19,7 +19,7 @@ vi.mock('@/api/v2', () => ({
   cancelInbox: vi.fn(),
 }))
 
-vi.mock('@/v2/eventStream', () => ({
+vi.mock('@/harness/eventStream', () => ({
   getV2EventStream: () => ({
     subscribe: (handler: (event: V2Event) => void) => {
       handlers.push(handler)
@@ -35,7 +35,7 @@ vi.mock('@/v2/eventStream', () => ({
 }))
 
 import * as api from '@/api/v2'
-import { useV2SessionStore } from '@/v2/sessionStore'
+import { useV2SessionStore } from '@/harness/sessionStore'
 
 const inboxItem: InboxInfo = {
   id: 'msg-race',
@@ -116,3 +116,4 @@ describe('v2 inbox pending race', () => {
     expect(store.getRuntime('s-race')?.inbox.map((item) => item.id)).toEqual(['msg-race'])
   })
 })
+

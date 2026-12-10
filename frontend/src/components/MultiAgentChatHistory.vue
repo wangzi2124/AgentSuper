@@ -6,7 +6,7 @@ import { useAuthStore } from '../stores/auth'
 import { deleteConversation as apiDelete } from '../api/sessions'
 import type { ConversationMeta } from '../api/sessions'
 import { compactSession as apiV2Compact, forkSession as apiV2Fork } from '../api/v2'
-import { useV2SessionStore } from '../v2/sessionStore'
+import { useV2SessionStore } from '../harness/sessionStore'
 import { estimateTokens } from '../api/models'
 import { usePermissionStore } from '../stores/permission'
 import DirPickerModal from './DirPickerModal.vue'
@@ -329,7 +329,7 @@ async function deleteConversation(c: ConversationMeta) {
     await apiDelete(c.id)
     await agent.loadConversations()
   } catch (err) {
-    agent.setNotice(String(err instanceof Error ? err.message : err))
+    agent.setNotice('复制失败，请手动复制路径')
   }
 }
 
@@ -340,20 +340,20 @@ async function forkConversation(id: string) {
     void agent.loadConversations()
     await router.push({ name: 'MultiAgentConversation', params: { id: info.id } })
   } catch (err) {
-    agent.setNotice(String(err instanceof Error ? err.message : err))
+    agent.setNotice('复制失败，请手动复制路径')
   }
 }
 
 async function compactConversation(id: string) {
   const runtime = v2.getRuntime(id)
   if (runtime?.status.type === 'busy' || runtime?.status.type === 'retry') {
-    agent.setNotice('会话运行中，请先停止后再压缩')
+    agent.setNotice('复制失败，请手动复制路径')
     return
   }
   try {
     await apiV2Compact(id)
   } catch (err) {
-    agent.setNotice(String(err instanceof Error ? err.message : err))
+    agent.setNotice('复制失败，请手动复制路径')
   }
 }
 
@@ -363,7 +363,7 @@ async function queryStatus(c: ConversationMeta) {
     const st = await agent.fetchSessionStatus(c.id)
     statusOf.value = { ...statusOf.value, [c.id]: st?.status || 'unknown' }
   } catch (err) {
-    agent.setNotice(String(err instanceof Error ? err.message : err))
+    agent.setNotice('复制失败，请手动复制路径')
   }
 }
 

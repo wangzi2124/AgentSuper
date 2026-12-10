@@ -1,4 +1,4 @@
-﻿# AGENTS.md — Knowledge Base System (Harness)
+# AGENTS.md — Knowledge Base System (Harness)
 
 > 面向 coding agent 的工作手册。人类入口看 [`README.md`](README.md)。
 > 架构权威：`docs/harness-architecture-design.md`；差距/验收：`docs/harness-design-gap-matrix.md`。
@@ -8,7 +8,7 @@
 
 - **后端主链路**：`backend/app/main.py` → `backend/app/deps.py` → `backend/graph/main_graph.py` → `backend/graph/nodes/`
 - **Harness 层**：`backend/harness/`（工具协议、TurnHarness、压缩、切换、预算、错误、安全）
-- **前端主链路**：`frontend/src/views/V2ChatView.vue` → `frontend/src/stores/multiAgent.ts`（仅会话列表/目录）+ `frontend/src/v2/`
+- **前端主链路**：`frontend/src/views/V2ChatView.vue` → `frontend/src/stores/multiAgent.ts`（仅会话列表/目录）+ `frontend/src/harness/`
 - **测试**：`backend/tests/`、`frontend/tests/`
 - 旧的 `backend/app/agent/**`、`backend/app/context/**`、`backend/scripts/**` **已删除**，不要按旧路径找代码。
 
@@ -119,12 +119,11 @@ V2ChatView
 - **标签页**：`stores/tabs.ts` + `AppTitleBar.vue`。所有功能页与会话页都作为可关闭标签打开；关闭当前页自动跳到相邻页（无标签回主页 `/multi-agent`）；标签持久化在 `agentsuper:app-tabs-v1`。主页 `/multi-agent` 不建标签，由顶栏主页按钮进入。
 - **用户设置**：`UserMenu.vue` 顶栏右上角触发；用户卡/昵称/头像/用量/背景色/`SettingsPanel` 全在其中，Sidebar 不再承载用户资料。
 - **侧边栏**：工作目录是第一入口。`MultiAgentChatHistory.vue` 直接按白名单目录分组并内嵌会话（可折叠、目录内新建会话、移出目录、临时会话组）；功能页放在底部紧凑导航（`config/navigation.ts`，已移除「多智能体」导航项）。添加目录弹窗 `DirPickerModal` 仍在工作目录标题右侧。
-- `frontend/src/harness/events.ts`：`HarnessEvent` / `TurnState`。
-- `frontend/src/harness/adapter.ts`：legacy 事件补 `turn_id`，缺 `seq` 保留 undefined。
-- `frontend/src/harness/reducer.ts`：`turn_id + seq` 去重、`step_id` 幂等 upsert、agent/text/permission/error/terminal。
-- `frontend/src/api/v2.ts` + `frontend/src/v2/`：Web Chat v2 前端基础（REST client、单连接 SSE、sessionRuntime、幂等事件 reducer）；`/multi-agent`、`/multi-agent/:id`、`/v2/chat` 已使用 `V2ChatView`，桌面与移动端共用。
-- **计划卡**：`frontend/src/v2/runtime.ts` 的 `LivePlan` + `session.plan.updated` reducer；`v2/sessionStore.hydrate` 通过 `api/v2.ts::getSessionPlan` 恢复 DB 快照；`V2ChatView` 仅多步计划显示卡片，逐步状态来自事件，不进入正文。
-- **本地模型下载（模型管理）**：`ModelManagerView.vue` 的「本地模型」区块 + `stores/localModels.ts`（1.5s 轮询任务，导入完成后刷新模型目录）+ `api/localModels.ts`；聊天选择器通过 `origin=extra` 自动可见。
+- `frontend/src/harness/eventStream.ts`：单连接 SSE（`/api/v2/event`），解析/重连/分发。
+- `frontend/src/harness/runtime.ts`：Harness 事件幂等归约（`event_id + durable.seq`），更新消息/文本/推理/工具/权限/计划/错误状态。
+- `frontend/src/harness/sessionStore.ts`：session runtime + hydrate/replay/事件缓冲。
+- `frontend/src/api/v2.ts` + `frontend/src/harness/`：Web Chat v2 前端基础（REST client、SSE、runtime reducer）；/multi-agent、/multi-agent/:id、/v2/chat 已使用 V2ChatView，桌面与移动端共用。
+- **计划卡**：`frontend/src/harness/runtime.ts` 的 `LivePlan` + `session.plan.updated` reducer；`sessionStore.hydrate` 通过 `api/v2.ts::getSessionPlan` 恢复 DB 快照；`V2ChatView` 仅多步计划显示卡片，逐步状态来自事件，不进入正文。
 - **前端设计文档章节尚未补**；当前以代码与测试为准。
 
 ### 2.3 opencode 能力层（G-01…G-06）
@@ -332,4 +331,7 @@ npx vitest run tests/integration/
 - **Shell**：默认 cwd 跟随会话 VFS 根；命令一律人工审批（本回合授权后同 base 命令可复用至回合结束）。
 - **目录变更**：创建后不可变更；删除会话只清理自动 temp，不删用户目录。
 - **测试**：`backend/tests/integration/test_session_workspace_policy.py` 覆盖 temp 默认、创建时绑定白名单/拒绝越界目录、创建后目录不可改、白名单/内部目录免审、源码不自动放行；`backend/tests/unit/test_permission_whitelist.py` 覆盖白名单增删/校验/大小写去重。
+
+
+
 

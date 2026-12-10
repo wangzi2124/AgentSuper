@@ -21,7 +21,7 @@ import {
 import type { AgentInfoV2, TurnDiff } from '../api/v2'
 import { listCommands, type SlashCommandInfo } from '../api/commands'
 import { ApiError } from '../api/errors'
-import FormCard from '../v2/FormCard.vue'
+import FormCard from '../harness/FormCard.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import type {
   AssistantMessage,
@@ -44,9 +44,9 @@ import { useMultiAgentStore } from '../stores/multiAgent'
 import { useAuthStore } from '../stores/auth'
 import { useSkillStore } from '../stores/skills'
 import { useChatSettingsStore } from '../stores/chatSettings'
-import { useV2SessionStore } from '../v2/sessionStore'
-import { isPlanVisible } from '../v2/runtime'
-import { useStickToBottom } from '../v2/useStickToBottom'
+import { useV2SessionStore } from '../harness/sessionStore'
+import { isPlanVisible } from '../harness/runtime'
+import { useStickToBottom } from '../harness/useStickToBottom'
 
 
 const route = useRoute()

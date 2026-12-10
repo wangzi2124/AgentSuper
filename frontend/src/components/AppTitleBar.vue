@@ -5,7 +5,7 @@ import UserMenu from './UserMenu.vue'
 import { useMultiAgentStore } from '../stores/multiAgent'
 import { useTabsStore, type AppTab } from '../stores/tabs'
 import { useSidebarStore } from '../stores/sidebar'
-import { useV2SessionStore } from '../v2/sessionStore'
+import { useV2SessionStore } from '../harness/sessionStore'
 import { FEATURE_NAV, pageTitle } from '../config/navigation'
 
 const route = useRoute()
