@@ -1,5 +1,7 @@
 """L1 单元测试：长期记忆（agent.md §4.4）。"""
 
+import asyncio
+
 from cognition.memory import LongTermMemory, MemoryManager
 
 
@@ -41,6 +43,17 @@ def test_format_empty_returns_blank():
 
 def test_memory_manager_reexported():
     assert MemoryManager is not None
+
+
+def test_memory_manager_zero_ttl_expires_immediately():
+    async def scenario():
+        manager = MemoryManager(default_ttl=10)
+        await manager.set("ephemeral", "value", ttl=0)
+        await asyncio.sleep(0.02)
+        assert await manager.get("ephemeral", default="missing") == "missing"
+
+    asyncio.run(scenario())
+
 
 def test_recall_ranks_by_query_when_store_has_no_index():
     from types import SimpleNamespace

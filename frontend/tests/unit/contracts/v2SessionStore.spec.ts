@@ -101,6 +101,60 @@ describe('v2 session store inbox actions', () => {
     await vi.waitFor(() => { expect(getSession).toHaveBeenCalled() })
   })
 
+  it('preserves live events that arrive while replay is in flight', async () => {
+    const store = useV2SessionStore()
+    await store.hydrate('s1')
+    store.getRuntime('s1')!.lastDurableSeq = 5
+
+    let finishReplay!: (value: {
+      events: never[]
+      cursor: { after_seq: number; next: null }
+    }) => void
+    vi.mocked(replaySessionEventsPage).mockReturnValueOnce(new Promise((resolve) => {
+      finishReplay = resolve
+    }) as never)
+
+    store.apply({
+      id: 'compact_done',
+      created: Date.now(),
+      type: 'session.compaction.ended',
+      data: { session_id: 's1', reason: 'auto', text: 'summary' },
+    } as never)
+    await vi.waitFor(() => { expect(replaySessionEventsPage).toHaveBeenCalled() })
+
+    store.apply({
+      id: 'live_start',
+      created: Date.now(),
+      type: 'session.text.started',
+      data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0 },
+    } as never)
+    store.apply({
+      id: 'live_delta',
+      created: Date.now(),
+      type: 'session.text.delta',
+      data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'live' },
+    } as never)
+
+    finishReplay({
+      events: [{
+        id: 'replayed_notice',
+        created: Date.now(),
+        type: 'session.synthetic',
+        data: { session_id: 's1', text: 'replayed', metadata: { warning_id: 'notice1' } },
+      }] as never[],
+      cursor: { after_seq: 5, next: null },
+    })
+    await vi.waitFor(() => {
+      expect(store.getRuntime('s1')?.messages.some(message => message.id === 'notice1')).toBe(true)
+    })
+
+    const assistant = store.getRuntime('s1')?.messages.find(message => message.id === 'a1')
+    expect(assistant?.type).toBe('assistant')
+    if (assistant?.type === 'assistant') {
+      expect(assistant.content).toContainEqual({ type: 'text', text: 'live', ordinal: 0 })
+    }
+  })
+
   it('auto-dismisses the execution error after 15 seconds and resets on a new failure', async () => {
     const failure = (id: string) => ({
       id,

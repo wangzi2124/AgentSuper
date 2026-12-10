@@ -99,10 +99,12 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   async function replayFromCursor(sessionId: string, cursor: number): Promise<V2SessionRuntime | undefined> {
     const runtime = runtimes.value[sessionId]
     if (!runtime?.hydrated) return hydrate(sessionId)
-    let next = runtime
     let afterSeq = cursor
     for (let page = 0; page < REPLAY_MAX_PAGES; page += 1) {
       const { events, cursor: nextCursor } = await replaySessionEventsPage(sessionId, afterSeq, REPLAY_PAGE_LIMIT)
+      const current = runtimes.value[sessionId]
+      if (!current?.hydrated) return hydrate(sessionId)
+      let next = current
       for (const event of events) next = applyV2Event(next, event)
       setRuntime(next)
       if (nextCursor.next == null) return next

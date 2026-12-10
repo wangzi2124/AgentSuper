@@ -60,8 +60,14 @@ def _role(msg: Any) -> str:
 
 
 def stable_message_id(session_id: str, msg: Any) -> str:
-    mid = msg.get("id") if isinstance(msg, dict) else getattr(msg, "id", None)
-    if mid:
+    if isinstance(msg, dict):
+        mid = msg.get("id")
+        explicit_id = "id" in msg
+    else:
+        mid = getattr(msg, "id", None)
+        fields_set = getattr(msg, "model_fields_set", None)
+        explicit_id = "id" in fields_set if fields_set is not None else True
+    if mid and explicit_id:
         return str(mid)
     content = _content_text(
         msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")

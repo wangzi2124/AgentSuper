@@ -55,6 +55,15 @@ def test_git_and_system_deny_cannot_be_overridden(tmp_path):
     assert mgr.check(str(tmp_path / ".git" / "config"), "write") == "deny"
 
 
+def test_sensitive_paths_cannot_be_overridden_by_allow_rules(tmp_path):
+    mgr = _mgr(tmp_path, [{"action": "*", "resource": "*", "effect": "allow"}])
+    secret = tmp_path / ".env"
+
+    assert mgr.check(str(secret), "read") == "ask"
+    assert mgr.check(str(secret), "write") == "deny"
+    assert mgr.check(str(secret), "execute") == "deny"
+
+
 def test_shell_rules(tmp_path):
     mgr = _mgr(tmp_path, [
         {"action": "shell", "resource": "*", "effect": "ask"},

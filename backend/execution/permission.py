@@ -571,6 +571,10 @@ class PermissionManager:
         cls = self.classify_path(path_str)
         if cls == "system":
             return "deny"
+        if is_sensitive_path(str(p)):
+            if operation == "read":
+                return "ask"
+            return "deny" if operation in ("write", "execute") else "ask"
         # 有序规则优先于内置默认（最后匹配生效），但 .git/系统路径的硬拒绝在上方。
         effect = self.rule_effect(
             "read" if operation == "read" else "edit", self._rule_resources(p)
@@ -578,8 +582,6 @@ class PermissionManager:
         if effect is not None:
             return effect
         if cls == "workspace":
-            if self._is_critical_read(p):
-                return "ask" if operation == "read" else "deny"
             if operation in ("write", "execute") and self._is_critical_write(p):
                 return "ask"
             return "allow"

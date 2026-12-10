@@ -187,7 +187,7 @@ class MemoryManager:
             self._store[full_key] = MemoryEntry(
                 key=key,
                 value=value,
-                ttl=ttl or self._default_ttl,
+                ttl=self._default_ttl if ttl is None else ttl,
                 tags=tags or [],
                 namespace=namespace,
             )

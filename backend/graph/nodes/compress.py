@@ -15,6 +15,7 @@ from typing import Any, Callable
 from harness.compression import (
     CompactionPolicy,
     ContextCompactor,
+    estimate_compacted_context,
     estimate_messages,
     tail_start_id,
 )
@@ -128,7 +129,6 @@ def make_compress_node(
             tail_id=result.tail_start_id,
             reason="auto",
             tokens_before=tokens_before,
-            tokens_after=estimate_messages(result.recent) + len(result.summary or ""),
             model_label=_model_label(active_model),
             compress_count=result.compress_count,
         )
@@ -143,11 +143,10 @@ def _compaction_payload(
     tail_id: str | None,
     reason: str,
     tokens_before: int,
-    tokens_after: int | None = None,
     model_label: str = "",
     compress_count: int | None = None,
 ) -> dict[str, Any]:
-    after = int(tokens_after if tokens_after is not None else estimate_messages(recent))
+    after = estimate_compacted_context(summary, recent)
     payload: dict[str, Any] = {
         "context_summary": summary,
         "token_usage": {"compressed": True},

@@ -2000,6 +2000,7 @@ class PlatformContext:
         from harness.compression import (
             CompactionPolicy,
             ContextCompactor,
+            estimate_compacted_context,
             estimate_messages,
         )
 
@@ -2051,7 +2052,7 @@ class PlatformContext:
             "reason": "manual",
             "tail_start_id": result.tail_start_id,
             "tokens_before": tokens_before,
-            "tokens_after": estimate_messages(result.recent) + len(result.summary),
+            "tokens_after": estimate_compacted_context(result.summary, result.recent),
             "model": sess.model or "",
         }
         payload = {
@@ -2202,9 +2203,14 @@ class PlatformContext:
 
         if command:
             keys = command_keys(command) if command_keys is not None else []
-            outside = self._command_external_paths(
+            path_decisions = self._command_path_decisions(
                 command, str(args.get("workdir") or ""), legacy
             )
+            if any(decision == "deny" for _, decision in path_decisions):
+                return False
+            outside = [
+                path for path, decision in path_decisions if decision == "ask"
+            ]
             if legacy is not None and keys:
                 decisions = [legacy.check_command(key, session_id=session_id) for key in keys]
                 if any(decision == "deny" for decision in decisions):
@@ -2404,6 +2410,10 @@ class PlatformContext:
                     return "deny"
             except Exception:  # noqa: BLE001
                 pass
+        if is_sensitive_path(str(resolved)):
+            if operation == "read":
+                return "ask"
+            return "deny" if operation in ("write", "execute") else "ask"
         # 有序权限规则（opencode `permissions`）：在 .git/系统硬拒绝之后、内置默认之前。
         if legacy is not None:
             try:
@@ -2432,10 +2442,6 @@ class PlatformContext:
                     return effect
             except Exception:  # noqa: BLE001
                 pass
-        if is_sensitive_path(str(resolved)):
-            if operation == "read":
-                return "ask"
-            return "deny" if operation in ("write", "execute") else "ask"
         # 源码保护优先于白名单：即使仓库根被加入白名单，改本程序源码仍需逐次审批。
         if operation in ("write", "execute") and legacy is not None:
             try:
@@ -2449,10 +2455,10 @@ class PlatformContext:
         return "ask"
 
 
-    def _command_external_paths(
+    def _command_path_decisions(
         self, command: str, workdir: str, legacy: Any
-    ) -> list[str]:
-        """命令里引用的、不在工作目录/白名单内的路径（用于强制人工审批）。"""
+    ) -> list[tuple[str, str]]:
+        """解析命令引用路径和 workdir 的权限决策。"""
         from pathlib import Path
 
         from execution.permission import command_path_tokens
@@ -2479,11 +2485,10 @@ class PlatformContext:
                 continue
             candidates.append(str(p))
 
-        outside: list[str] = []
-        for candidate in candidates:
-            if self._path_decision(candidate, "execute", legacy) != "allow":
-                outside.append(candidate)
-        return outside
+        return [
+            (candidate, self._path_decision(candidate, "execute", legacy))
+            for candidate in candidates
+        ]
 
 
 

@@ -764,6 +764,52 @@ def test_request_permission_command_requires_approval_then_reuses_temp(client, t
         set_manager(previous)
 
 
+def test_request_permission_shell_hard_denies_git_paths(client, tmp_path):
+    """shell 命令引用 .git 路径时必须硬拒绝，不能降级成可人工批准。"""
+    import asyncio
+
+    from execution.permission import PermissionManager, get_manager, set_manager
+
+    ctx = client.app.state.platform
+    previous = get_manager()
+    mgr = PermissionManager(
+        workspace=str(ctx.vfs.root),
+        whitelist_path=str(tmp_path / "data"),
+        rules=[{"action": "*", "resource": "*", "effect": "allow"}],
+        approval_timeout=5,
+    )
+    set_manager(mgr)
+    target = str(ctx.vfs.root / ".git" / "config")
+    emitted: list[dict] = []
+
+    async def scenario():
+        async def emit(event):
+            emitted.append(event)
+
+        task = asyncio.create_task(
+            ctx.request_permission(
+                session_id="s_git_command",
+                tool="shell_exec",
+                args={"command": f'cat "{target}"', "workdir": str(ctx.vfs.root)},
+                emit=emit,
+            )
+        )
+        for _ in range(100):
+            if task.done():
+                break
+            await asyncio.sleep(0.01)
+            pending = mgr.get_pending_requests()
+            if pending:
+                mgr.respond(pending[0].id, "allowed")
+        return await task
+
+    try:
+        assert asyncio.run(scenario()) is False
+        assert emitted == []
+    finally:
+        set_manager(previous)
+
+
 def test_request_permission_read_outside_always_asks(client, tmp_path_factory):
     """`EXTERNAL_PATH_DEFAULT` 已废止：工作目录外读取无论配置都弹审批。"""
     import asyncio
@@ -874,6 +920,7 @@ def test_request_permission_sensitive_inside_workspace_asks(client, tmp_path_fac
         whitelist_path=str(work / "data-approve"),
         external_default="ask",
         approval_timeout=5,
+        rules=[{"action": "*", "resource": "*", "effect": "allow"}],
     )
     set_manager(mgr)
     try:

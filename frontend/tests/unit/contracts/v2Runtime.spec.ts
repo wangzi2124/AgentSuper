@@ -37,6 +37,20 @@ describe('v2 runtime reducer', () => {
     }
   })
 
+  it('does not duplicate the first delta when the start event was missed', () => {
+    const runtime = applyV2Event(emptyRuntime('s1'), evt('session.text.delta', {
+      session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'first chunk',
+    }))
+    const assistant = runtime.messages[0]
+    if (assistant?.type === 'assistant') {
+      expect(assistant.content).toEqual([
+        { type: 'text', text: 'first chunk', ordinal: 0 },
+      ])
+    } else {
+      throw new Error('expected assistant message')
+    }
+  })
+
   it('ignores duplicate event ids', () => {
     const event = evt('session.text.delta', {
       session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'x',

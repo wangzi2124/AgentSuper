@@ -14,6 +14,7 @@ from cognition.compressor import (
     enforce_precision,
     extract_precision_values,
 )
+from harness.compression import estimate_compacted_context
 from graph.nodes.compress import make_compress_node
 
 
@@ -132,4 +133,17 @@ async def test_node_backfills_precision_even_when_llm_omits_it():
     assert model.calls == 1
     summary = out["context_summary"]
     assert "8080" in summary and "/a/b.txt" in summary
+
+
+async def test_node_token_after_counts_summary_with_the_shared_token_meter():
+    model = _CaptureModel("摘要")
+    node = make_compress_node(model, keep_recent=2)
+    older = [HumanMessage(content=_big("历史内容", 400))]
+    recent = [HumanMessage(content="最近1"), HumanMessage(content="最近2")]
+
+    out = await node({"messages": older + recent, "compress_count": 0})
+
+    assert out["compaction_event"]["tokens_after"] == estimate_compacted_context(
+        out["context_summary"], recent
+    )
 

@@ -140,7 +140,7 @@ function updateTextPart(
     (part) => (part.type === 'text' || part.type === 'reasoning') && (part as any).ordinal === ordinal,
   )
   if (index < 0) {
-    content.push({ type, text: mode === 'delta' ? text : '' } as MessagePart)
+    content.push({ type, text: '' } as MessagePart)
     index = content.length - 1
   }
   const current = content[index] as any

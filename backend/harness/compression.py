@@ -223,6 +223,16 @@ def estimate_messages(messages: Sequence[Any]) -> int:
     return get_meter().estimate(messages).messages
 
 
+def estimate_compacted_context(summary: str, recent: Sequence[Any]) -> int:
+    """Estimate the model view produced by a summary plus its preserved tail."""
+    messages: list[Any] = []
+    summary = str(summary or "").strip()
+    if summary:
+        messages.append({"role": "system", "content": f"[历史摘要]\n{summary}"})
+    messages.extend(recent)
+    return estimate_messages(messages)
+
+
 def _is_summary_message(msg: Any) -> bool:
     extra = getattr(msg, "additional_kwargs", None)
     if isinstance(extra, dict) and extra.get("compaction"):
@@ -636,6 +646,7 @@ __all__ = [
     "CompressionResult",
     "ContextCompactor",
     "compress_messages",
+    "estimate_compacted_context",
     "estimate_messages",
     "select_tail_messages",
     "summarize_messages",
