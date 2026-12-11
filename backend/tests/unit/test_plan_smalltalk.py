@@ -48,10 +48,10 @@ class _StubModel:
 
     def __init__(self, content: str) -> None:
         self._content = content
-        self.calls: list[str] = []
+        self.calls: list[list[dict[str, str]]] = []
 
     async def ainvoke(self, messages):  # noqa: ANN001
-        self.calls.append(messages[0]["content"])
+        self.calls.append([dict(message) for message in messages])
 
         class _Res:
             content = self._content
@@ -74,13 +74,27 @@ def test_classify_tasks_unaffected():
 
 
 def test_plan_prompt_has_no_concrete_unrelated_task_example():
-    prompt = PromptLoader().load(
-        "nodes/plan.md",
-        content="清空 test.txt 再写入冒泡排序",
-    )
+    prompt = PromptLoader().load("nodes/plan.md")
     assert "小说写作" not in prompt
     assert "先清空再写入同一文件" in prompt
     assert "不得照抄格式示例" in prompt
+    assert "{{content}}" not in prompt
+
+
+async def test_plan_model_receives_rules_and_request_in_separate_messages():
+    request = "先清空 test.txt 再写入冒泡排序"
+    model = _StubModel(
+        '[{"id":"t1","agent":"file","objective":"清空 test.txt 后写入冒泡排序"}]'
+    )
+    node = make_plan_node(model)
+
+    await node({"messages": [HumanMessage(content=request)]})
+
+    messages = model.calls[0]
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert request not in messages[0]["content"]
+    assert messages[1]["content"] == request
+    assert "索要额外确认或声称已经执行" in messages[0]["content"]
 
 
 async def test_plan_short_circuits_greeting():

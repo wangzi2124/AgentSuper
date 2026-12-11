@@ -585,9 +585,9 @@ async def _dispatch(
             try:
                 result = await asyncio.shield(future)
             except asyncio.CancelledError:
-                if _is_mutating(td):
-                    # 线程无法真正取消：写工具必须等它落盘，否则调用方释放写锁后
-                    # 下一次写会与仍在运行的线程重叠。
+                if _is_mutating(td) or td.name in _WORKSPACE_READ_TOOLS:
+                    # 线程无法真正取消：工作区读写都要等它结束，避免释放锁后
+                    # 仍在运行的文件读取与下一次写操作重叠。
                     try:
                         await asyncio.shield(future)
                     except Exception:  # noqa: BLE001

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app.api.deps import require_admin
 from app.deps import get_context
 from app.skills.catalog import install_catalog
 
@@ -12,6 +13,7 @@ router = APIRouter(prefix="/v2", tags=["Skills"])
 
 @router.post("/skills/catalog")
 async def install_skill_catalog(request: Request) -> dict:
+    require_admin(request)
     ctx = get_context(request)
     payload = await request.json()
     url = str(payload.get("url") or "").strip()

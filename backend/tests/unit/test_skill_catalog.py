@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import httpx
+import pytest
+from fastapi import HTTPException
 
+from app.api.v2 import skills_catalog as skills_catalog_api
 from app.skills import catalog
 
 
@@ -50,3 +53,19 @@ def test_rejects_unsafe_name(tmp_path, monkeypatch):
         assert "unsafe" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("must reject")
+
+
+@pytest.mark.asyncio
+async def test_catalog_install_endpoint_requires_admin(monkeypatch):
+    def deny(_request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    monkeypatch.setattr(skills_catalog_api, "require_admin", deny)
+    monkeypatch.setattr(
+        skills_catalog_api,
+        "get_context",
+        lambda _request: (_ for _ in ()).throw(AssertionError("context accessed before auth")),
+    )
+
+    with pytest.raises(HTTPException, match="Unauthorized"):
+        await skills_catalog_api.install_skill_catalog(None)

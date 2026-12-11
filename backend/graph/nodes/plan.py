@@ -288,11 +288,16 @@ def make_plan_node(
         try:
             from agents.roles import apply_role_model, role_prompt
 
-            base_prompt = PromptLoader().load("nodes/plan.md", content=request)
+            base_prompt = PromptLoader().load("nodes/plan.md")
             custom = role_prompt("plan", "")
-            prompt = f"{custom}\n\n{base_prompt}" if custom else base_prompt
+            system_prompt = f"{custom}\n\n{base_prompt}" if custom else base_prompt
             active_model = apply_role_model("plan", model)
-            res = await active_model.ainvoke([{"role": "user", "content": prompt}])
+            res = await active_model.ainvoke(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": request},
+                ]
+            )
             usage = usage_from_result(res, getattr(active_model, "tier", None))
             raw_content = getattr(res, "content", "") or ""
             specs = parse_task_specs(raw_content)

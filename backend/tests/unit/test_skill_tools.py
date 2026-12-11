@@ -2,6 +2,7 @@
 
 from app.skills.loader import SkillLoader
 from app.skills.slash import apply_slash_skill, parse_slash_command
+import pytest
 
 
 class _Skill:
@@ -99,3 +100,19 @@ def test_discovery_merge_dedupes(tmp_path):
     d = tmp_path / 'skills'
     d.mkdir()
     assert merge_dirs([str(d)], [str(d)]) == [str(d)]
+
+
+def test_toggle_persistence_failure_restores_state_and_raises(tmp_path, monkeypatch):
+    loader = SkillLoader(str(tmp_path / "skills"))
+    skill = loader.create_skill("docx", enabled=True)
+
+    def fail(_skill):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(loader, "_save_skill_file", fail)
+
+    with pytest.raises(OSError, match="read-only"):
+        loader.toggle("docx", False)
+
+    assert loader.get("docx") is skill
+    assert skill.enabled is True

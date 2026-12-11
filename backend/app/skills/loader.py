@@ -336,11 +336,13 @@ class SkillLoader:
         skill = self._skills.get(name)
         if not skill:
             return False
+        previous = skill.enabled
         skill.enabled = enabled
         try:
             self._save_skill_file(skill)
         except Exception:
-            return False
+            skill.enabled = previous
+            raise
         return True
 
     def _save_skill_file(self, skill: Skill) -> None:

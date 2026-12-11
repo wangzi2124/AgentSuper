@@ -206,7 +206,12 @@ async def toggle_skill(name: str, body: ToggleSkillRequest, request: Request):
     """启用或禁用指定技能。"""
     require_admin(request)
     loader = _loader(request)
-    if not loader.toggle(name, body.enabled):
+    try:
+        updated = loader.toggle(name, body.enabled)
+    except OSError as exc:
+        logger.exception("failed to persist skill state for %s", name)
+        raise HTTPException(status_code=500, detail="无法保存技能状态") from exc
+    if not updated:
         raise HTTPException(status_code=404, detail=f"技能不存在: {name}")
     loader.load_all()
     await _refresh(request, loader)
