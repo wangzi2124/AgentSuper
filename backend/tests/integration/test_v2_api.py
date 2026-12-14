@@ -45,6 +45,38 @@ def test_v2_prompt_runs_and_persists_messages(client) -> None:
     assert any(part["type"] == "text" for part in assistant["content"])
 
 
+def test_v2_message_history_uses_sequence_cursor_pages(client) -> None:
+    created = client.post("/api/v2/session", json={"title": "v2 message pagination"})
+    assert created.status_code == 200
+    session_id = created.json()["data"]["id"]
+    for index in range(7):
+        repo.append_message(session_id, "user", {"content": f"history-{index}"})
+
+    latest = client.get(
+        f"/api/v2/session/{session_id}/message?limit=3"
+    ).json()
+    assert [message["text"] for message in latest["data"]] == [
+        "history-4", "history-5", "history-6",
+    ]
+    assert latest["cursor"]["previous"] is not None
+
+    older = client.get(
+        f"/api/v2/session/{session_id}/message",
+        params={"limit": 3, "before_seq": latest["cursor"]["previous"]},
+    ).json()
+    assert [message["text"] for message in older["data"]] == [
+        "history-1", "history-2", "history-3",
+    ]
+    assert older["cursor"]["previous"] is not None
+
+    oldest = client.get(
+        f"/api/v2/session/{session_id}/message",
+        params={"limit": 3, "before_seq": older["cursor"]["previous"]},
+    ).json()
+    assert [message["text"] for message in oldest["data"]] == ["history-0"]
+    assert oldest["cursor"]["previous"] is None
+
+
 def test_v2_session_plan_endpoint_returns_latest_snapshot(client) -> None:
     created = client.post("/api/v2/session", json={"title": "v2 plan"})
     session_id = created.json()["data"]["id"]

@@ -51,6 +51,32 @@ describe('v2 runtime reducer', () => {
     }
   })
 
+  it('updates a long history tail without copying unrelated runtime collections', () => {
+    const runtime = emptyRuntime('s1')
+    runtime.messages = Array.from({ length: 5000 }, (_, index) => ({
+      type: 'user' as const,
+      id: `u${index}`,
+      time_created: index,
+      text: '',
+    }))
+    const inbox = runtime.inbox
+    const next = applyV2Event(runtime, evt('session.text.delta', {
+      session_id: 's1',
+      assistant_message_id: 'a1',
+      ordinal: 0,
+      delta: 'tail',
+    }))
+
+    expect(next.messages).not.toBe(runtime.messages)
+    expect(next.inbox).toBe(inbox)
+    expect(runtime.messages).toHaveLength(5000)
+    expect(next.messages.at(-1)).toMatchObject({
+      id: 'a1',
+      type: 'assistant',
+      content: [{ type: 'text', text: 'tail', ordinal: 0 }],
+    })
+  })
+
   it('ignores duplicate event ids', () => {
     const event = evt('session.text.delta', {
       session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'x',

@@ -159,12 +159,16 @@ export const useV2SessionStore = defineStore('v2Session', () => {
           ? replaySessionEvents(sessionId, cursor).catch(() => [])
           : Promise.resolve([] as V2Event[]),
       ])
+      const fetchedIds = new Set(messages.data.map(message => message.id))
+      const preservedOlder = previous?.hasLoadedOlderMessages
+        ? previous.messages.filter(message => !fetchedIds.has(message.id))
+        : []
       const resolvedForms = previous ? { ...previous.resolvedForms } : {}
       const base: V2SessionRuntime = {
         ...emptyRuntime(sessionId),
         info,
         status: { type: info.status },
-        messages: messages.data,
+        messages: [...preservedOlder, ...messages.data],
         inbox,
         permissions,
         forms: forms.filter(
@@ -174,6 +178,10 @@ export const useV2SessionStore = defineStore('v2Session', () => {
           ? (plan ? _livePlan(plan) : null)
           : null,
         hydrated: true,
+        hasOlderMessages: Boolean(messages.cursor?.previous),
+        olderCursor: messages.cursor?.previous ?? null,
+        hasLoadedOlderMessages: previous?.hasLoadedOlderMessages ?? false,
+        loadingOlderMessages: false,
         seenEventIds: previous?.seenEventIds.slice() ?? [],
         resolvedForms,
         lastDurableSeq: cursor,
@@ -202,6 +210,46 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   async function hydrateAllKnown(): Promise<void> {
     const ids = Object.keys(runtimes.value)
     await Promise.all(ids.map((id) => hydrate(id)))
+  }
+
+  async function loadOlderMessages(sessionId: string): Promise<number> {
+    const runtime = runtimes.value[sessionId]
+    const beforeSeq = runtime?.olderCursor
+    if (!runtime?.hydrated || !runtime.hasOlderMessages || !beforeSeq || runtime.loadingOlderMessages) {
+      return 0
+    }
+
+    setRuntime({ ...runtime, loadingOlderMessages: true })
+    try {
+      const page = await listMessages(sessionId, {
+        limit: 500,
+        order: 'asc',
+        beforeSeq,
+      })
+      const current = runtimes.value[sessionId]
+      if (!current) return 0
+
+      const currentIds = new Set(current.messages.map(message => message.id))
+      const additions = page.data.filter(message => !currentIds.has(message.id))
+      const cursorIsCurrent = current.olderCursor === beforeSeq
+      setRuntime({
+        ...current,
+        messages: [...additions, ...current.messages],
+        hasOlderMessages: cursorIsCurrent
+          ? Boolean(page.cursor?.previous)
+          : current.hasOlderMessages,
+        olderCursor: cursorIsCurrent
+          ? (page.cursor?.previous ?? null)
+          : current.olderCursor,
+        hasLoadedOlderMessages: true,
+        loadingOlderMessages: false,
+      })
+      return additions.length
+    } catch (error) {
+      const current = runtimes.value[sessionId]
+      if (current) setRuntime({ ...current, loadingOlderMessages: false })
+      throw error
+    }
   }
 
   function start(): void {
@@ -299,6 +347,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     apply,
     hydrate,
     hydrateAllKnown,
+    loadOlderMessages,
     start,
     stop,
     send,

@@ -140,12 +140,14 @@ export type ToolState = ToolStateStreaming | ToolStateRunning | ToolStateComplet
 export interface TextPart {
   type: 'text'
   text: string
+  ordinal?: number
   native?: Record<string, unknown> | null
 }
 
 export interface ReasoningPart {
   type: 'reasoning'
   text: string
+  ordinal?: number
   native?: Record<string, unknown> | null
 }
 

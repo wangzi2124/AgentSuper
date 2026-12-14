@@ -69,6 +69,38 @@ describe('v2 session store inbox actions', () => {
     expect(store.getRuntime('s1')?.inbox).toEqual([])
   })
 
+  it('loads older messages with the server cursor and preserves them on rehydrate', async () => {
+    vi.mocked(listMessages)
+      .mockResolvedValueOnce({
+        data: [{ id: 'm2', type: 'user', text: 'latest' }],
+        cursor: { previous: '3', next: null },
+      } as never)
+      .mockResolvedValueOnce({
+        data: [{ id: 'm1', type: 'user', text: 'older' }],
+        cursor: { previous: '1', next: null },
+      } as never)
+      .mockResolvedValueOnce({
+        data: [
+          { id: 'm2', type: 'user', text: 'latest' },
+          { id: 'm3', type: 'user', text: 'newer' },
+        ],
+        cursor: { previous: '2', next: null },
+      } as never)
+    const store = useV2SessionStore()
+
+    await store.hydrate('s1')
+    expect(await store.loadOlderMessages('s1')).toBe(1)
+    expect(listMessages).toHaveBeenNthCalledWith(2, 's1', {
+      limit: 500,
+      order: 'asc',
+      beforeSeq: '3',
+    })
+    expect(store.getRuntime('s1')?.messages.map(message => message.id)).toEqual(['m1', 'm2'])
+
+    await store.hydrate('s1')
+    expect(store.getRuntime('s1')?.messages.map(message => message.id)).toEqual(['m1', 'm2', 'm3'])
+  })
+
   it('keeps execution error after terminal replay catch-up', async () => {
     const store = useV2SessionStore()
     await store.hydrate('s1')

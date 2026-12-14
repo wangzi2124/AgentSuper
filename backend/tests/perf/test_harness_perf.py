@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 
 import pytest
@@ -16,6 +17,7 @@ from models.router import ChatResult, TierModel, reset_request_model, set_reques
 from models.stream import StreamResult
 
 _MODEL = (settings.harness_smoke_model_a or "").strip()
+_MODEL_B = (settings.harness_smoke_model_b or "").strip()
 
 
 class _FakeModel:
@@ -58,18 +60,20 @@ async def test_pf04_fake_concurrency_p95():
     get_catalog()
 
     async def one():
+        started = time.perf_counter()
         model = _FakeModel("ok")
-        return await run_tool_loop(
+        await run_tool_loop(
             model,
             [{"role": "user", "content": "go"}],
             _echo_registry(),
             adapter=ToolAdapter(model, mode="native"),
         )
+        return time.perf_counter() - started
 
-    start = time.perf_counter()
-    await asyncio.gather(*(one() for _ in range(20)))
-    elapsed = time.perf_counter() - start
-    assert elapsed < 2.0
+    latencies = sorted(await asyncio.gather(*(one() for _ in range(20))))
+    p95 = latencies[math.ceil(0.95 * len(latencies)) - 1]
+    print(f"PERF PF04 fake_concurrency_20_tasks_p95_seconds={p95:.6f}")
+    assert p95 < 2.0, f"fake concurrency p95 {p95:.3f}s >= 2.0s"
 
 
 @pytest.mark.skipif(not _MODEL, reason="set HARNESS_SMOKE_MODEL_A for real perf")
@@ -91,6 +95,7 @@ async def test_pf01_real_first_token():
         reset_request_model(token)
 
     assert first is not None, "real model produced no text delta"
+    print(f"PERF PF01 first_token_seconds={first:.6f}")
     assert first < 2.5, f"first token {first:.3f}s >= 2.5s"
 
 
@@ -117,6 +122,13 @@ async def test_pf02_real_simple_task():
         reset_request_model(token)
 
     assert out["tool_trace"], out["text"]
+    print(
+        "PERF PF02 simple_task_seconds={:.6f} total_tokens={} cost={:.8f}".format(
+            elapsed,
+            out["usage"]["total"],
+            out["usage"]["cost"],
+        )
+    )
     assert elapsed < 8.0, f"simple task {elapsed:.3f}s >= 8s"
 
 
@@ -217,7 +229,10 @@ async def test_pf05_pf06_real_token_and_cost():
     assert out["usage"]["cost"] <= 0.30
 
 
-@pytest.mark.skipif(not _MODEL, reason="set HARNESS_SMOKE_MODEL_A for real perf")
+@pytest.mark.skipif(
+    not _MODEL or not _MODEL_B or _MODEL == _MODEL_B,
+    reason="set distinct HARNESS_SMOKE_MODEL_A and HARNESS_SMOKE_MODEL_B for real switch perf",
+)
 @pytest.mark.asyncio
 async def test_pf07_real_switch_latency(tmp_path):
     from types import SimpleNamespace
@@ -227,7 +242,7 @@ async def test_pf07_real_switch_latency(tmp_path):
     messages = []
     for i in range(30):
         messages.append(HumanMessage(content=("filler " * 120) + f" step {i} /work/app.py", id=f"m{i}"))
-    target = (settings.harness_smoke_model_b or _MODEL).strip()
+    target = _MODEL_B
     sess = SimpleNamespace(model=_MODEL, status="idle", updated_at=0.0)
 
     async def read_messages(_sid):
@@ -253,6 +268,47 @@ async def test_pf07_real_switch_latency(tmp_path):
     start = time.perf_counter()
     out = await SwitchService(deps).switch("s1", target)
     elapsed = time.perf_counter() - start
+    print(f"PERF PF07 model_switch_seconds={elapsed:.6f}")
     assert out["switched"] is True
     assert elapsed < 15.0
+
+
+@pytest.mark.skipif(not _MODEL, reason="set HARNESS_SMOKE_MODEL_A for real perf")
+@pytest.mark.asyncio
+async def test_pf08_real_concurrency_p95():
+    model = TierModel(tier="auto", timeout=120)
+
+    async def one(index: int) -> tuple[float, dict]:
+        token = set_request_model(_MODEL)
+        start = time.perf_counter()
+        try:
+            result = await run_tool_loop(
+                model,
+                [{
+                    "role": "user",
+                    "content": f"Call echo once with text=CONCURRENT-{index}, then answer with the result.",
+                }],
+                _echo_registry(),
+                adapter=ToolAdapter(model),
+                max_rounds=3,
+            )
+        finally:
+            reset_request_model(token)
+        return time.perf_counter() - start, result
+
+    results = await asyncio.gather(*(one(index) for index in range(3)))
+    latencies = sorted(elapsed for elapsed, _ in results)
+    p95 = latencies[math.ceil(0.95 * len(latencies)) - 1]
+    usage = [result["usage"] for _, result in results]
+    total_tokens = sum(item["total"] for item in usage)
+    total_cost = sum(item["cost"] for item in usage)
+    print(
+        "PERF PF08 real_concurrency=3 p95_seconds={:.6f} total_tokens={} cost={:.8f}".format(
+            p95,
+            total_tokens,
+            total_cost,
+        )
+    )
+    assert all(result["tool_trace"] for _, result in results)
+    assert p95 < 15.0, f"real concurrency p95 {p95:.3f}s >= 15s"
 

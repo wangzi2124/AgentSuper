@@ -3,7 +3,6 @@ import type {
   FormInfo,
   InboxInfo,
   InboxItem,
-  MessagePart,
   MessageV2,
   PermissionRequest,
   PlanStep,
@@ -49,11 +48,41 @@ export interface V2SessionRuntime {
   compaction: LiveCompaction | null
   plan: LivePlan | null
   hydrated: boolean
+  hasOlderMessages: boolean
+  olderCursor: string | null
+  hasLoadedOlderMessages: boolean
+  loadingOlderMessages: boolean
   seenEventIds: string[]
   lastDurableSeq: number
 }
 
 const MAX_SEEN_EVENTS = 500
+const MESSAGE_EVENTS = new Set([
+  'session.inbox.cancelled',
+  'session.text.started',
+  'session.text.delta',
+  'session.text.ended',
+  'session.reasoning.started',
+  'session.reasoning.delta',
+  'session.reasoning.ended',
+  'session.tool.input.started',
+  'session.tool.input.delta',
+  'session.tool.input.ended',
+  'session.tool.called',
+  'session.tool.progress',
+  'session.tool.success',
+  'session.tool.failed',
+  'session.message.content.updated',
+  'session.synthetic',
+])
+const INBOX_EVENTS = new Set([
+  'session.inbox.enqueued',
+  'session.inbox.delivered',
+  'session.inbox.cancelled',
+  'session.inbox.delivery.changed',
+])
+const PERMISSION_EVENTS = new Set(['permission.asked', 'permission.replied'])
+const FORM_EVENTS = new Set(['form.created', 'form.replied', 'form.cancelled'])
 
 export function emptyRuntime(id: string): V2SessionRuntime {
   return {
@@ -70,6 +99,10 @@ export function emptyRuntime(id: string): V2SessionRuntime {
     compaction: null,
     plan: null,
     hydrated: false,
+    hasOlderMessages: false,
+    olderCursor: null,
+    hasLoadedOlderMessages: false,
+    loadingOlderMessages: false,
     seenEventIds: [],
     lastDurableSeq: 0,
   }
@@ -82,26 +115,23 @@ export function eventSessionId(event: V2Event): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
-function clone(runtime: V2SessionRuntime): V2SessionRuntime {
+function clone(runtime: V2SessionRuntime, eventType: string): V2SessionRuntime {
   return {
     ...runtime,
-    info: runtime.info ? { ...runtime.info, tokens: { ...runtime.info.tokens } } : null,
-    status: { ...runtime.status },
-    messages: runtime.messages.slice(),
-    inbox: runtime.inbox.slice(),
-    permissions: runtime.permissions.slice(),
-    forms: runtime.forms.slice(),
-    resolvedForms: { ...runtime.resolvedForms },
-    error: runtime.error,
-    activeAssistantId: runtime.activeAssistantId,
-    compaction: runtime.compaction ? { ...runtime.compaction } : null,
-    plan: runtime.plan ? { ...runtime.plan, steps: runtime.plan.steps.map(step => ({ ...step })) } : null,
+    messages: MESSAGE_EVENTS.has(eventType) ? runtime.messages.slice() : runtime.messages,
+    inbox: INBOX_EVENTS.has(eventType) ? runtime.inbox.slice() : runtime.inbox,
+    permissions: PERMISSION_EVENTS.has(eventType) ? runtime.permissions.slice() : runtime.permissions,
+    forms: FORM_EVENTS.has(eventType) ? runtime.forms.slice() : runtime.forms,
+    resolvedForms: FORM_EVENTS.has(eventType)
+      ? { ...runtime.resolvedForms }
+      : runtime.resolvedForms,
     seenEventIds: runtime.seenEventIds.slice(),
-    lastDurableSeq: runtime.lastDurableSeq,
   }
 }
 
 function messageIndex(runtime: V2SessionRuntime, id: string): number {
+  const last = runtime.messages.length - 1
+  if (last >= 0 && runtime.messages[last]!.id === id) return last
   return runtime.messages.findIndex((message) => message.id === id)
 }
 
@@ -137,17 +167,23 @@ function updateTextPart(
 ): AssistantMessage {
   const content = message.content.slice()
   let index = content.findIndex(
-    (part) => (part.type === 'text' || part.type === 'reasoning') && (part as any).ordinal === ordinal,
+    (part) => (part.type === 'text' || part.type === 'reasoning') && part.ordinal === ordinal,
   )
   if (index < 0) {
-    content.push({ type, text: '' } as MessagePart)
+    content.push({ type, text: '', ordinal })
     index = content.length - 1
   }
-  const current = content[index] as any
-  if (mode === 'start') current.text = current.text || ''
-  else if (mode === 'delta') current.text = String(current.text || '') + text
-  else current.text = text
-  ;(current as any).ordinal = ordinal
+  const current = content[index]!
+  if (current.type === 'tool') return message
+  content[index] = {
+    ...current,
+    ordinal,
+    text: mode === 'delta'
+      ? current.text + text
+      : mode === 'end'
+        ? text
+        : current.text || '',
+  }
   return { ...message, content }
 }
 
@@ -220,7 +256,7 @@ export function applyV2Event(
   event: V2Event,
 ): V2SessionRuntime {
   if (runtime.seenEventIds.includes(event.id)) return runtime
-  const next = clone(runtime)
+  const next = clone(runtime, event.type)
   next.seenEventIds.push(event.id)
   if (next.seenEventIds.length > MAX_SEEN_EVENTS) {
     next.seenEventIds.splice(0, next.seenEventIds.length - MAX_SEEN_EVENTS)

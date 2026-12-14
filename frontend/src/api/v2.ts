@@ -136,12 +136,18 @@ export async function interruptSession(sessionId: string, resume = false): Promi
 
 export async function listMessages(
   sessionId: string,
-  params: { limit?: number; order?: 'asc' | 'desc'; type?: string } = {},
+  params: {
+    limit?: number
+    order?: 'asc' | 'desc'
+    type?: string
+    beforeSeq?: string | number
+  } = {},
 ): Promise<MessageListResponse> {
   const query = new URLSearchParams()
   if (params.limit != null) query.set('limit', String(params.limit))
   if (params.order) query.set('order', params.order)
   if (params.type) query.set('type', params.type)
+  if (params.beforeSeq != null) query.set('before_seq', String(params.beforeSeq))
   const suffix = query.toString() ? `?${query}` : ''
   return apiRequest<MessageListResponse>(
     `${BASE}/session/${encodeURIComponent(sessionId)}/message${suffix}`,

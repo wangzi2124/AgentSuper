@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useVirtualizer } from '@tanstack/vue-virtual'
 
 import {
   cancelForm,
@@ -10,6 +11,7 @@ import {
   fetchTurnDiff,
   forkSession,
   listAgents,
+  listMessages,
   replyForm,
   replyPermission,
   restoreTurnSnapshot,
@@ -201,17 +203,18 @@ const canSend = computed(
     !sending.value,
 )
 
-const scrollSignal = computed(() =>
-  messages.value
-    .map((message) => {
-      const parts = message.type === 'assistant' ? message.content : []
-      const signature = parts
-        .map((part) => (part.type === 'tool' ? `${part.id}:${part.state.status}` : `${part.type}:${part.text.length}`))
-        .join(',')
-      return `${message.id}:${signature}`
-    })
-    .join('|'),
-)
+const scrollSignal = computed(() => {
+  const last = messages.value[messages.value.length - 1]
+  if (!last) return 'empty'
+  const signature = last.type === 'assistant'
+    ? last.content
+      .map((part) => (part.type === 'tool'
+        ? `${part.id}:${part.state.status}`
+        : `${part.type}:${part.text.length}`))
+      .join(',')
+    : ''
+  return `${messages.value.length}:${last.id}:${signature}`
+})
 const { isNearTop, isNearBottom, scrollDirection, onScroll, scrollToBottom, scrollToTop } = useStickToBottom(
   scroller,
   () => `${scrollSignal.value}|${status.value}`,
@@ -915,6 +918,46 @@ const renderedMessages = computed(() =>
   }),
 )
 
+const virtualizer = useVirtualizer(computed(() => ({
+  count: renderedMessages.value.length,
+  getScrollElement: () => scroller.value,
+  estimateSize: (index: number) => renderedMessages.value[index]?.type === 'assistant' ? 180 : 100,
+  getItemKey: (index: number) => renderedMessages.value[index]?.id ?? index,
+  overscan: 8,
+})))
+const virtualItems = computed(() => virtualizer.value.getVirtualItems())
+const virtualHeight = computed(() => virtualizer.value.getTotalSize())
+
+function measureVirtualRow(element: Element | ComponentPublicInstance | null): void {
+  if (element instanceof Element) virtualizer.value.measureElement(element)
+}
+
+async function loadEarlierMessages(): Promise<void> {
+  const id = sessionId.value
+  const node = scroller.value
+  if (!id || !node) return
+
+  const anchor = virtualItems.value.find(item => item.end > node.scrollTop)
+  const anchorId = anchor ? renderedMessages.value[anchor.index]?.id : null
+  const anchorOffset = anchor ? anchor.start - node.scrollTop : 0
+  try {
+    const added = await v2.loadOlderMessages(id)
+    if (!added) return
+    await nextTick()
+    if (!anchorId) return
+
+    const anchorIndex = renderedMessages.value.findIndex(message => message.id === anchorId)
+    if (anchorIndex < 0) return
+    virtualizer.value.scrollToIndex(anchorIndex, { align: 'start', behavior: 'auto' })
+    await nextTick()
+    const restoredAnchor = virtualizer.value.getVirtualItems()
+      .find(item => item.index === anchorIndex)
+    if (restoredAnchor) node.scrollTop = Math.max(0, restoredAnchor.start - anchorOffset)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
 const compactionStateText = computed(() => {
   const value = liveCompaction.value
   if (!value) return ''
@@ -1209,6 +1252,15 @@ onBeforeUnmount(() => {
     <p v-if="error || executionError" class="v2-error">{{ error || executionError }}</p>
 
     <div class="v2-timeline">
+    <div v-if="runtime?.hasOlderMessages" class="v2-load-older">
+      <button
+        type="button"
+        :disabled="runtime.loadingOlderMessages"
+        @click="loadEarlierMessages"
+      >
+        {{ runtime.loadingOlderMessages ? '加载中…' : '加载更早的消息' }}
+      </button>
+    </div>
     <div ref="scroller" class="v2-messages" @scroll="onScroll">
       <div v-if="!messages.length" class="v2-empty-state">
         <div class="empty-orb">
@@ -1221,12 +1273,21 @@ onBeforeUnmount(() => {
         <p class="empty-hint">知识库检索、代码编写、联网搜索一站完成</p>
       </div>
 
-      <div
-        v-for="message in renderedMessages"
-        :key="message.id"
-        class="v2-message"
-        :class="message.type"
-      >
+      <div class="v2-virtual-list" :style="{ height: `${virtualHeight}px` }">
+        <div
+          v-for="item in virtualItems"
+          :key="String(item.key)"
+          :data-index="item.index"
+          :ref="measureVirtualRow"
+          class="v2-virtual-row"
+          :style="{ transform: `translateY(${item.start}px)` }"
+        >
+          <div
+            v-for="message in [renderedMessages[item.index]!]"
+            :key="message.id"
+            class="v2-message"
+            :class="message.type"
+          >
         <template v-if="message.type === 'user'">
           <div class="v2-avatar user">
             <img v-if="hasImageAvatar()" class="avatar-img" :src="auth.avatar" alt="" />
@@ -1395,6 +1456,8 @@ onBeforeUnmount(() => {
             <MarkdownContent :text="message.text" />
           </div>
         </template>
+          </div>
+        </div>
       </div>
 
       <div v-if="executing && !activeAssistant" class="v2-message assistant v2-thinking-row">

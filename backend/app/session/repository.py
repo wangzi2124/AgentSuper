@@ -426,6 +426,16 @@ def mark_tool_pruned(
         conn.close()
 
 
+def _messages_from_rows(rows: list[Any]) -> list[Message]:
+    return [
+        Message(
+            id=row["id"], session_id=row["session_id"], type=row["type"],
+            data=json.loads(row["data"]), seq=row["seq"], time_created=row["time_created"],
+        )
+        for row in rows
+    ]
+
+
 def list_messages(session_id: str, after_seq: int = 0, limit: Optional[int] = None) -> list[Message]:
     conn = _get_db()
     try:
@@ -435,13 +445,28 @@ def list_messages(session_id: str, after_seq: int = 0, limit: Optional[int] = No
             sql += " LIMIT ?"
             params.append(limit)
         rows = conn.execute(sql, params).fetchall()
-        return [
-            Message(
-                id=r["id"], session_id=r["session_id"], type=r["type"],
-                data=json.loads(r["data"]), seq=r["seq"], time_created=r["time_created"],
+        return _messages_from_rows(rows)
+    finally:
+        conn.close()
+
+
+def list_messages_page(
+    session_id: str, *, before_seq: Optional[int] = None, limit: int
+) -> list[Message]:
+    """Return the newest page, or the page immediately older than ``before_seq``."""
+    conn = _get_db()
+    try:
+        if before_seq is None:
+            sql = "SELECT * FROM session_messages WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
+            params: tuple[Any, ...] = (session_id, limit)
+        else:
+            sql = (
+                "SELECT * FROM session_messages WHERE session_id = ? AND seq < ? "
+                "ORDER BY seq DESC LIMIT ?"
             )
-            for r in rows
-        ]
+            params = (session_id, before_seq, limit)
+        rows = conn.execute(sql, params).fetchall()
+        return _messages_from_rows(rows)
     finally:
         conn.close()
 

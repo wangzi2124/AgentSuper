@@ -366,12 +366,21 @@ def _message_v2(raw: Any) -> dict[str, Any] | None:
     return None
 
 
-def _messages_v2(session_id: str, *, limit: int, order: str, type_filter: str | None) -> list[dict[str, Any]]:
+def _messages_v2(
+    session_id: str,
+    *,
+    limit: int,
+    order: str,
+    type_filter: str | None,
+    before_seq: int | None,
+) -> tuple[list[dict[str, Any]], str | None]:
     sess = repo.get_session(session_id)
     hidden = set(sess.hidden_ids if sess is not None else [])
-    rows = repo.list_messages(session_id)
+    rows = repo.list_messages_page(session_id, before_seq=before_seq, limit=limit + 1)
+    has_older = len(rows) > limit
+    page_rows = rows[:limit]
     out: list[dict[str, Any]] = []
-    for raw in rows:
+    for raw in page_rows:
         if raw.id in hidden:
             continue
         if type_filter and raw.type != type_filter:
@@ -379,12 +388,10 @@ def _messages_v2(session_id: str, *, limit: int, order: str, type_filter: str | 
         mapped = _message_v2(raw)
         if mapped is not None:
             out.append(mapped)
-    if order == "desc":
+    if order == "asc":
         out.reverse()
-    if len(out) > limit:
-        # 聊天窗口取“最新 limit 条”：asc 丢弃最旧、desc 丢弃最旧（保持各自顺序）。
-        out = out[-limit:] if order == "asc" else out[:limit]
-    return out
+    previous = str(page_rows[-1].seq) if has_older and page_rows else None
+    return out, previous
 
 
 @router.post("/session")
@@ -640,14 +647,21 @@ async def list_messages(
     limit: int = Query(default=100, ge=1, le=1000),
     order: Literal["asc", "desc"] = "asc",
     type: str | None = None,
+    before_seq: int | None = Query(default=None, ge=1),
     ctx: PlatformContext = Depends(get_context),
 ) -> dict[str, Any]:
     _must_get(ctx, session_id)
+    data, previous = await asyncio.to_thread(
+        _messages_v2,
+        session_id,
+        limit=limit,
+        order=order,
+        type_filter=type,
+        before_seq=before_seq,
+    )
     return {
-        "data": await asyncio.to_thread(
-            _messages_v2, session_id, limit=limit, order=order, type_filter=type
-        ),
-        "cursor": {"previous": None, "next": None},
+        "data": data,
+        "cursor": {"previous": previous, "next": None},
     }
 
 
