@@ -106,3 +106,64 @@ async def test_dynamic_parallel_worker_passes_deliverable_and_reports_failure():
     )
     assert "交付物要求：\nreports/out.md" in seen["context"]
     assert out["task_statuses"] == {"t1": "failed"}
+
+
+@pytest.mark.asyncio
+async def test_dynamic_parallel_worker_requires_file_write_evidence():
+    from graph.nodes.parallel import make_parallel_worker_node
+
+    async def runner(agent, task, context):
+        return {"text": "已创建报告"}
+
+    node = make_parallel_worker_node(runner)
+    out = await node(
+        {"task_id": "t1", "agent": "file", "desc": "创建报告文件"}
+    )
+
+    assert out["task_statuses"] == {"t1": "failed"}
+    assert "no_write_evidence" in out["sub_results"]["t1"]
+
+
+@pytest.mark.asyncio
+async def test_dynamic_parallel_worker_completes_file_task_with_write_evidence():
+    from graph.nodes.parallel import make_parallel_worker_node
+
+    async def runner(agent, task, context):
+        return {
+            "text": "已创建报告",
+            "tool_trace": [{"name": "write_file", "output": "写入成功"}],
+        }
+
+    node = make_parallel_worker_node(runner)
+    out = await node(
+        {"task_id": "t1", "agent": "file", "desc": "创建报告文件"}
+    )
+
+    assert out["task_statuses"] == {"t1": "completed"}
+    assert out["sub_results"]["t1"] == "已创建报告"
+
+
+@pytest.mark.asyncio
+async def test_dynamic_parallel_worker_respects_concurrency_limit():
+    from graph.nodes.parallel import make_parallel_worker_node
+
+    active = 0
+    max_active = 0
+
+    async def runner(agent, task, context):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return {"text": "已完成"}
+
+    node = make_parallel_worker_node(runner, max_concurrency=1)
+    await asyncio.gather(
+        *(
+            node({"task_id": f"t{index}", "agent": "research", "desc": "调研"})
+            for index in range(3)
+        )
+    )
+
+    assert max_active == 1

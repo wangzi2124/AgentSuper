@@ -257,7 +257,13 @@ def build_main_graph(
     # Send 动态扇出 worker（§2.3）：route_after_plan 逐个 Send 到本节点并发执行。
     # （旧静态三路 `parallel` 节点/边已删除 —— `route_after_plan` 从不返回字符串
     # `"parallel"`，该节点是死接线；并行一律走 `Send → parallel_worker`。）
-    builder.add_node("parallel_worker", make_parallel_worker_node(subagent_runner))
+    builder.add_node(
+        "parallel_worker",
+        make_parallel_worker_node(
+            subagent_runner,
+            max_concurrency=max_concurrency,
+        ),
+    )
     builder.add_node(
         "subtask",
         make_subtask_node(

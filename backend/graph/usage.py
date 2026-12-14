@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
 from typing import Any
 
 from observability.cost import estimate_cost
@@ -23,6 +24,10 @@ USAGE_NUMERIC_KEYS: tuple[str, ...] = (
     "cache_write",
     "calls",
     "cost",
+)
+
+_nested_usage_collector: ContextVar[dict[str, Any] | None] = ContextVar(
+    "nested_agent_usage_collector", default=None
 )
 
 
@@ -41,6 +46,21 @@ def merge_usage(
         else:
             merged[key] = value
     return merged
+
+
+def bind_nested_usage_collector(usage: dict[str, Any]) -> Token:
+    return _nested_usage_collector.set(usage)
+
+
+def reset_nested_usage_collector(token: Token) -> None:
+    _nested_usage_collector.reset(token)
+
+
+def record_nested_usage(usage: dict[str, Any] | None) -> None:
+    collector = _nested_usage_collector.get()
+    if collector is None or not usage:
+        return
+    collector.update(merge_usage(collector, usage))
 
 
 def merge_dicts(

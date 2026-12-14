@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from execution.access import reset_agent_policy, set_agent_policy, statements_from_permission
 from execution.tool_registry import ToolRegistry
+from harness.budget import BudgetLedger, current_budget
 from models.router import TierModel, get_model
 from prompts.loader import PromptLoader, model_id_of
 from agents.registry import (
@@ -29,7 +30,8 @@ from agents.registry import (
 )
 
 from .events import push_event
-from .nodes.base import run_tool_loop
+from .nodes.base import _MUTATING_TOOL_NAMES, run_tool_loop
+from .outcome import STATUS_COMPLETED, evaluate_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +96,9 @@ async def run_subagent(
     registry: ToolRegistry,
     context: str = "",
     model: Any | None = None,
+    budget: BudgetLedger | None = None,
 ) -> dict[str, Any]:
-    """执行一个子 Agent，返回 {agent, text, rounds, usage}。
+    """执行一个子 Agent，返回结果、用量、执行证据与完成状态。
 
     子 Agent 使用工具白名单（最小权限），只接收结构化任务与可选上下文，
     不继承主 Agent 的对话历史（§5.4 上下文隔离）。
@@ -133,6 +136,7 @@ async def run_subagent(
                 scope=SUBTASK_SCOPE,
                 max_rounds=spec.max_rounds,
                 agent_id=spec.name,
+                budget=budget if budget is not None else current_budget(),
                 request_params=request_kwargs(spec.request),
             )
         finally:
@@ -148,12 +152,18 @@ async def run_subagent(
             }
         )
         raise
+    outcome = evaluate_outcome(
+        result,
+        {"desc": task, "agent": spec.name},
+        _MUTATING_TOOL_NAMES,
+    )
+    status = "completed" if outcome["status"] == STATUS_COMPLETED else "failed"
     push_event(
         {
             "type": "agent_end",
             "agent_id": spec.name,
             "agent_name": spec.name,
-            "status": "completed",
+            "status": status,
             "content": result.get("text", ""),
         }
     )
@@ -162,6 +172,11 @@ async def run_subagent(
         "text": result["text"],
         "rounds": result["rounds"],
         "usage": result["usage"],
+        "tool_trace": result.get("tool_trace") or [],
+        "finish_reason": result.get("finish_reason") or "",
+        "action_not_executed": bool(result.get("action_not_executed")),
+        "status": status,
+        "error_class": outcome.get("error_class") or "",
     }
 
 
@@ -230,6 +245,8 @@ def make_runner(
                 "text": f"错误：未知子 Agent '{agent}'（可用：{available}）",
                 "rounds": 0,
                 "usage": {},
+                "status": "failed",
+                "error_class": "unknown_agent",
             }
         return await run_subagent(
             spec, task, registry=registry, context=context, model=_factory(spec)
@@ -250,6 +267,15 @@ def make_task_tool(runner: Callable[..., Any]) -> Callable[..., Any]:
             context: 可选背景信息（如已知文件路径、先前结论）。
         """
         result = await runner(agent, instruction, context)
-        return result.get("text", "")
+        if isinstance(result, dict):
+            from .usage import record_nested_usage
+
+            record_nested_usage(result.get("usage") or {})
+            text = str(result.get("text") or "")
+            if result.get("status") == "failed":
+                reason = result.get("error_class") or "subagent_failed"
+                return f"子 Agent 未完成（{reason}）：\n{text or '未返回结果。'}"
+            return text
+        return str(result)
 
     return task

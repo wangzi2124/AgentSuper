@@ -11,6 +11,8 @@ import logging
 from typing import Any, Callable
 
 from ..usage import merge_usage
+from ..outcome import STATUS_COMPLETED, evaluate_outcome
+from .base import _MUTATING_TOOL_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,11 @@ def make_parallel_node(
     return parallel_node
 
 
-def make_parallel_worker_node(runner: Callable[..., Any]) -> Callable[[dict[str, Any]], Any]:
+def make_parallel_worker_node(
+    runner: Callable[..., Any],
+    *,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+) -> Callable[[dict[str, Any]], Any]:
     """`Send` 动态扇出 worker（agent-1.md §2.3）。
 
     `route_after_plan` 为每个子任务 `Send("parallel_worker", {task_id, agent,
@@ -80,6 +86,7 @@ def make_parallel_worker_node(runner: Callable[..., Any]) -> Callable[[dict[str,
     增量 `{"sub_results": {tid: text}}`（由 `merge_dicts` reducer 合并）。
     `fanout_count` 用数值 reducer 累加扇出次数（§2.4 C2）。
     """
+    semaphore = asyncio.Semaphore(max(1, int(max_concurrency)))
 
     async def parallel_worker(payload: dict[str, Any]) -> dict[str, Any]:
         tid = payload.get("task_id", "t?")
@@ -92,12 +99,23 @@ def make_parallel_worker_node(runner: Callable[..., Any]) -> Callable[[dict[str,
         usage: dict[str, Any] = {}
         status = "completed"
         try:
-            res = await runner(agent, desc, context)
+            async with semaphore:
+                res = await runner(agent, desc, context)
             if isinstance(res, dict):
-                text = res.get("text", "")
+                text = str(res.get("text") or "")
                 usage = res.get("usage") or {}
             else:
                 text = str(res)
+                res = {"text": text}
+            outcome = evaluate_outcome(
+                res,
+                {"id": tid, "agent": agent, "desc": desc},
+                _MUTATING_TOOL_NAMES,
+            )
+            if res.get("status") == "failed" or outcome["status"] != STATUS_COMPLETED:
+                status = "failed"
+                reason = outcome.get("error_class") or "subagent_failed"
+                text = f"子任务未完成（{reason}）：\n{text or '子 Agent 未返回结果。'}"
         except Exception as exc:  # noqa: BLE001
             logger.warning("subagent %s failed: %s", agent, exc)
             text = f"(子任务 {tid} 失败：{exc})"

@@ -5,6 +5,7 @@ import pytest
 from agents.registry import AgentDef, AgentRegistry
 from execution.filesystem import VirtualFileSystem
 from graph.main_graph import default_registry
+from graph import subagent as subagent_module
 from graph.subagent import SUBAGENTS, make_runner, make_task_tool, run_subagent
 from models.router import ChatResult
 
@@ -68,6 +69,7 @@ async def test_runner_unknown_agent_returns_error(tmp_path):
     runner = make_runner(_registry(tmp_path))
     out = await runner("ghost", "任务")
     assert "未知子 Agent" in out["text"]
+    assert out["status"] == "failed"
 
 
 @pytest.mark.asyncio
@@ -77,6 +79,30 @@ async def test_task_tool_delegates_and_returns_text(tmp_path):
     task = make_task_tool(runner)
     text = await task("code", "写一个函数")
     assert text == "code 完成"
+
+
+@pytest.mark.asyncio
+async def test_file_subagent_reports_failed_without_write_evidence(tmp_path, monkeypatch):
+    async def no_write_result(*args, **kwargs):
+        return {
+            "text": "已创建报告",
+            "rounds": 1,
+            "usage": {},
+            "tool_trace": [],
+            "finish_reason": "stop",
+        }
+
+    monkeypatch.setattr(subagent_module, "run_tool_loop", no_write_result)
+    spec = subagent_module.SubAgent(name="file", prompt_path="", tools=())
+    out = await run_subagent(
+        spec,
+        "创建报告文件",
+        registry=_registry(tmp_path),
+        model=FakeModel(),
+    )
+
+    assert out["status"] == "failed"
+    assert out["error_class"] == "no_write_evidence"
 
 
 @pytest.mark.asyncio

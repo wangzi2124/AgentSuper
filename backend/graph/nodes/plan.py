@@ -300,7 +300,7 @@ def make_plan_node(
             )
             usage = usage_from_result(res, getattr(active_model, "tier", None))
             raw_content = getattr(res, "content", "") or ""
-            specs = parse_task_specs(raw_content)
+            specs = parse_task_specs(raw_content, default_agent="file")
         except Exception as exc:  # noqa: BLE001
             logger.warning("plan decomposition failed, using single task: %s", exc)
             specs = []

@@ -8,6 +8,7 @@ created from the cumulative ``token_usage.cost`` already in graph state. A
 from __future__ import annotations
 
 import math
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,4 +57,27 @@ class BudgetLedger:
         return {"total": self.total, "used": self.used, "remaining": self.remaining()}
 
 
-__all__ = ["BudgetExceeded", "BudgetLedger"]
+_current_budget: ContextVar[BudgetLedger | None] = ContextVar(
+    "current_budget_ledger", default=None
+)
+
+
+def bind_current_budget(budget: BudgetLedger | None) -> Token:
+    return _current_budget.set(budget)
+
+
+def reset_current_budget(token: Token) -> None:
+    _current_budget.reset(token)
+
+
+def current_budget() -> BudgetLedger | None:
+    return _current_budget.get()
+
+
+__all__ = [
+    "BudgetExceeded",
+    "BudgetLedger",
+    "bind_current_budget",
+    "current_budget",
+    "reset_current_budget",
+]

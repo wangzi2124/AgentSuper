@@ -83,6 +83,11 @@ def parse_task_specs(text: str, *, default_agent: str = "") -> list[TaskSpec]:
             logger.warning("ignoring planned task without an objective")
             continue
         if spec.agent not in KNOWN_AGENTS:
+            logger.warning(
+                "unknown planned agent %r; falling back to %r",
+                spec.agent,
+                default_agent,
+            )
             spec.agent = default_agent
         signature = (
             spec.objective,

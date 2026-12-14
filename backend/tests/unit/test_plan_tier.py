@@ -140,3 +140,28 @@ async def test_plan_node_emits_multi_step_plan_event():
     assert [step["title"] for step in plan["steps"]] == ["读取文件", "修改文件"]
     assert all(step["status"] == "pending" for step in plan["steps"])
     assert out["plan_tier"] == "serial"
+
+
+async def test_plan_node_falls_back_for_unknown_agent_without_dropping_task():
+    class _PlanModel:
+        tier = "fake"
+
+        async def ainvoke(self, *a, **k):
+            return ChatResult(
+                content=json.dumps(
+                    [
+                        {"id": "t1", "objective": "整理来源", "agent": "unknown"},
+                        {"id": "t2", "objective": "总结结论", "agent": "research"},
+                    ],
+                    ensure_ascii=False,
+                ),
+                finish_reason="stop",
+            )
+
+    node = make_plan_node(_PlanModel())
+    out = await node(
+        {"messages": [HumanMessage(content="分别整理来源并总结结论")]}
+    )
+
+    assert [task["id"] for task in out["task_plan"]] == ["t1", "t2"]
+    assert [task["agent"] for task in out["task_plan"]] == ["file", "research"]

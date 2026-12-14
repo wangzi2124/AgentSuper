@@ -45,7 +45,13 @@ from harness.tool_history import (
     make_tool_call_message,
     make_tool_result_message,
 )
-from ..usage import empty_usage, merge_usage, usage_from_result
+from ..usage import (
+    bind_nested_usage_collector,
+    empty_usage,
+    merge_usage,
+    reset_nested_usage_collector,
+    usage_from_result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -648,6 +654,7 @@ async def _execute_tool_call(
     workspace_lock: _AsyncRWLock | None = None,
     permission_lock: asyncio.Lock | None = None,
     allowed: set[str] | None = None,
+    budget: BudgetLedger | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     parsed_args, arg_error = call_argument_error(tc)
     args: dict[str, Any] = parsed_args or {}
@@ -728,6 +735,11 @@ async def _execute_tool_call(
                     await workspace_lock.release_read()
         return await _run()
 
+    nested_usage = empty_usage()
+    from harness.budget import bind_current_budget, reset_current_budget
+
+    budget_token = bind_current_budget(budget)
+    usage_token = bind_nested_usage_collector(nested_usage)
     try:
         if td is None or arg_error:
             output = await _run()
@@ -740,6 +752,9 @@ async def _execute_tool_call(
         raise
     except Exception as exc:  # noqa: BLE001 - one tool must not abort the round
         output = f"错误：{exc or repr(exc)}"
+    finally:
+        reset_nested_usage_collector(usage_token)
+        reset_current_budget(budget_token)
 
     output = bound_tool_output(str(output), tool_name=tc.name)
     duration_ms = round((time.perf_counter() - started) * 1000, 3)
@@ -757,6 +772,8 @@ async def _execute_tool_call(
         }
     )
     trace = {"name": tc.name, "args": args, "output": output}
+    if any(nested_usage.values()):
+        trace["nested_usage"] = nested_usage
     if arg_error:
         trace["argument_error"] = arg_error
     history = make_tool_result_message(
@@ -817,6 +834,7 @@ async def _stream_step(
     permission_lock: asyncio.Lock | None = None,
     allowed_tools: set[str] | None = None,
     request_params: dict[str, Any] | None = None,
+    budget: BudgetLedger | None = None,
 ) -> tuple[Any, dict[str, tuple[Any, str, dict[str, Any], dict[str, Any]]]]:
     from harness.tool_adapter import Done, TextDelta, ToolCallReady
 
@@ -857,6 +875,7 @@ async def _stream_step(
                             workspace_lock=workspace_lock,
                             permission_lock=permission_lock,
                             allowed=allowed_tools,
+                            budget=budget,
                         )
                     )
             elif isinstance(event, Done):
@@ -1083,6 +1102,7 @@ async def run_tool_loop(
                         permission_lock=permission_lock,
                         allowed_tools=allowed_tools,
                         request_params=request_params,
+                        budget=budget,
                     )
             else:
                 with trace_span("llm.call", rounds=rounds, structured=structured_round):
@@ -1382,6 +1402,7 @@ async def run_tool_loop(
                         workspace_lock=workspace_lock,
                         permission_lock=permission_lock,
                         allowed=allowed_tools,
+                        budget=budget,
                     )
                 )
         try:
@@ -1391,6 +1412,9 @@ async def run_tool_loop(
                     _, output, trace, history = early[call_id]
                 else:
                     output, trace, history = await round_tasks[call_id]
+                usage_total = merge_usage(
+                    usage_total, trace.pop("nested_usage", None)
+                )
                 tool_trace.append(trace)
                 tool_history.append(history)
                 convo.append(
