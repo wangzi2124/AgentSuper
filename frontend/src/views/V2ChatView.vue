@@ -54,6 +54,7 @@ import {
   isTimelineMessageVisible,
   timelineScrollTopForAnchor,
 } from '../harness/runtime'
+import { diffLines, toolDisplayInfo } from '../harness/toolDisplay'
 import { useStickToBottom } from '../harness/useStickToBottom'
 
 
@@ -865,6 +866,10 @@ function toolParts(message: MessageV2): ToolPart[] {
   return textParts(message).filter((part): part is ToolPart => part.type === 'tool')
 }
 
+function toolViews(message: MessageV2) {
+  return toolParts(message).map((part) => ({ part, display: toolDisplayInfo(part) }))
+}
+
 function toolStatusText(status: ToolPart['state']['status']): string {
   if (status === 'streaming') return '输入中'
   if (status === 'running') return '执行中'
@@ -1380,19 +1385,27 @@ onBeforeUnmount(() => {
                   <p>{{ part.text }}</p>
                 </div>
                 <details
-                  v-for="(part, index) in toolParts(message)"
+                  v-for="({ part, display }, index) in toolViews(message)"
                   :key="`${message.id}-tool-${part.id}-${index}`"
                   class="v2-tool"
                   :class="part.state.status"
                 >
                   <summary>
                     <span class="v2-tool-head">
-                      <span class="v2-exec-name">工具</span>
-                      <span class="v2-tool-name">{{ part.name }}</span>
+                      <span class="v2-tool-direction">{{ display.direction }}</span>
+                      <span class="v2-tool-name">{{ display.label }}</span>
+                      <span class="v2-tool-summary" :title="display.summary">{{ display.summary }}</span>
                       <span class="v2-tool-state">{{ toolStatusText(part.state.status) }}</span>
                     </span>
                   </summary>
                   <div class="v2-tool-body">
+                    <div v-if="display.changes" class="v2-tool-section">
+                      <span class="v2-tool-label">修改内容</span>
+                      <div class="v2-tool-diff">
+                        <pre class="removed">{{ diffLines(display.changes.before, '-') }}</pre>
+                        <pre class="added">{{ diffLines(display.changes.after, '+') }}</pre>
+                      </div>
+                    </div>
                     <div class="v2-tool-section">
                       <span class="v2-tool-label">参数</span>
                       <pre>{{ toolInputText(part) }}</pre>

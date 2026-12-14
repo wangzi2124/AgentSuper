@@ -114,7 +114,17 @@
   font-size: 12px;
 }
 .v2-tool-head { display: flex; align-items: center; gap: 8px; }
+.v2-tool-direction { flex: 0 0 auto; color: var(--text-muted); }
 .v2-tool-name { font-weight: 600; font-family: 'JetBrains Mono', Consolas, monospace; }
+.v2-tool-summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
 .v2-tool-state { margin-left: auto; color: var(--text-muted); font-size: 10px; }
 .v2-tool.completed .v2-tool-state { color: var(--success); }
 .v2-tool.error .v2-tool-state { color: var(--danger); }
@@ -637,6 +647,10 @@
   line-height: 1.5;
   color: var(--text-secondary);
 }
+.v2-tool-diff { display: flex; flex-direction: column; gap: 3px; }
+.v2-tool-diff pre { max-height: 160px; }
+.v2-tool-diff .removed { color: var(--danger); }
+.v2-tool-diff .added { color: var(--success); }
 .v2-diff-actions { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .v2-diff-actions button {
   border: 1px solid var(--border);
