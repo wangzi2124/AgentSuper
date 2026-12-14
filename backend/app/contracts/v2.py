@@ -103,6 +103,7 @@ class VoiceAttachment(StrictModel):
 class PromptInput(StrictModel):
     id: str | None = None
     text: str
+    model: ModelRef | None = None
     files: list[FileAttachment] = Field(default_factory=list)
     agents: list[AgentAttachment] = Field(default_factory=list)
     skills: list[SkillAttachment] = Field(default_factory=list)
@@ -322,6 +323,7 @@ MESSAGE_PART_LIST_ADAPTER = TypeAdapter(list[MessagePart])
 
 class InboxUserPayload(StrictModel):
     text: str
+    model: ModelRef | None = None
     files: list[FileAttachment] = Field(default_factory=list)
     agents: list[AgentAttachment] = Field(default_factory=list)
     skills: list[SkillAttachment] = Field(default_factory=list)

@@ -249,6 +249,23 @@ class ExecutionCoordinator:
             {"session_id": session_id, "inbox_id": item["id"]},
             session_id=session_id,
         )
+        payload = item.get("prompt") or {}
+        selected_model = payload.get("model")
+        target_model = (
+            str(selected_model.get("id") or "")
+            if isinstance(selected_model, dict)
+            else ""
+        )
+        sess = self.ctx.sessions.get(session_id)
+        if target_model and sess is not None and target_model != str(sess.model or ""):
+            await self.ctx.switch_model(session_id, target_model, force=True)
+            await emit_event(
+                self.ctx,
+                "session.model.selected",
+                {"session_id": session_id, "model": selected_model},
+                session_id=session_id,
+            )
+            sess = self.ctx.sessions.get(session_id)
         if item.get("type") == "compaction":
             await emit_event(
                 self.ctx,
@@ -281,7 +298,6 @@ class ExecutionCoordinator:
                 session_id=session_id,
             )
             return
-        payload = item.get("prompt") or {}
         question = str(payload.get("message") or payload.get("text") or "")
         files = payload.get("files")
         user_id = "anonymous"

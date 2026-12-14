@@ -226,6 +226,7 @@ def _inbox_item_v2(item: dict[str, Any]) -> dict[str, Any]:
             "type": "user",
             "payload": {
                 "text": payload.get("message") or payload.get("text") or "",
+                "model": payload.get("model"),
                 "files": [
                     ref
                     for ref in (_file_attachment_v2(f) for f in (payload.get("files") or []))
@@ -530,6 +531,7 @@ async def prompt(
         "type": "user",
         "message": body.text,
         "text": body.text,
+        "model": body.model.model_dump(mode="json") if body.model else None,
         "files": files,
         "agents": [a.model_dump() for a in body.agents],
         "skills": [s.model_dump() for s in body.skills],

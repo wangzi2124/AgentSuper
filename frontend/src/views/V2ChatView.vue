@@ -17,7 +17,6 @@ import {
   restoreTurnSnapshot,
   stageRevert,
   switchSessionAgent,
-  switchSessionModel,
   updateInboxDelivery,
 } from '../api/v2'
 import type { AgentInfoV2, TurnDiff } from '../api/v2'
@@ -42,6 +41,7 @@ import type {
 import { uploadVoiceMessage, synthesize, speakNative, stopNative } from '../api/voice'
 import { PressToTalkRecorder } from '../voice/recorder'
 import { useModelManagerStore } from '../stores/modelManager'
+import { SESSION_MODEL_DRAFT_KEY, useSessionModelStore } from '../stores/sessionModel'
 import { useMultiAgentStore } from '../stores/multiAgent'
 import { useAuthStore } from '../stores/auth'
 import { listSkills } from '../api/skills'
@@ -65,6 +65,7 @@ const route = useRoute()
 const router = useRouter()
 const v2 = useV2SessionStore()
 const models = useModelManagerStore()
+const sessionModels = useSessionModelStore()
 const legacy = useMultiAgentStore()
 const auth = useAuthStore()
 const chatSettings = useChatSettingsStore()
@@ -128,10 +129,17 @@ watch(error, (value) => {
   }, 15_000)
 })
 const modelId = computed(() => runtime.value?.info?.model?.id || '')
-const pendingModel = ref('')
+const modelSelectionKey = computed(() => sessionId.value || SESSION_MODEL_DRAFT_KEY)
+const pendingModel = computed({
+  get: () => sessionModels.desired(modelSelectionKey.value) || '',
+  set: (value: string) => {
+    if (value) sessionModels.select(modelSelectionKey.value, value)
+    else sessionModels.revert(modelSelectionKey.value)
+  },
+})
 const effectiveModelId = computed(
-  () => modelId.value
-    || pendingModel.value
+  () => pendingModel.value
+    || modelId.value
     || String(models.config?.default_model || '')
     || models.modelOptions[0]?.value
     || '',
@@ -144,6 +152,12 @@ const currentModelLabel = computed(() => currentModel.value?.label || '默认模
 const currentModelDesc = computed(() => currentModel.value?.desc || '')
 const modelMenuOpen = ref(false)
 const modelTipVisible = ref(false)
+
+watch([sessionId, modelId], ([id, activeModel]) => {
+  if (!id || !activeModel) return
+  sessionModels.setActive(id, activeModel)
+  if (sessionModels.desired(id) === activeModel) sessionModels.revert(id)
+})
 
 const pendingAgent = ref('')
 const agentOptions = ref<AgentInfoV2[]>([])
@@ -451,6 +465,11 @@ async function loadSession() {
   const id = sessionId.value
   if (!id) return
   await v2.hydrate(id)
+  const activeModel = v2.getRuntime(id)?.info?.model?.id
+  if (activeModel) {
+    sessionModels.setActive(id, activeModel)
+    if (sessionModels.desired(id) === activeModel) sessionModels.revert(id)
+  }
   v2.setActive(id)
 }
 
@@ -479,18 +498,22 @@ async function send() {
   sending.value = true
   error.value = ''
   try {
+    const selectedModel = effectiveModelId.value
+    const model = selectedModel
+      ? { id: selectedModel, provider_id: '', variant: null }
+      : undefined
     let id = sessionId.value
     if (!id) {
       const info = await createSession({
         title: (text || '附件').slice(0, 24),
         directory: legacy.activeDirectory || undefined,
         agent: pendingAgent.value || undefined,
-        model: pendingModel.value
-          ? { id: pendingModel.value, provider_id: '', variant: null }
-          : null,
+        model: model || null,
       })
       id = info.id
-      pendingModel.value = ''
+      sessionModels.copy(SESSION_MODEL_DRAFT_KEY, id)
+      if (info.model?.id) sessionModels.setActive(id, info.model.id)
+      sessionModels.forget(SESSION_MODEL_DRAFT_KEY)
       pendingAgent.value = ''
       v2.setInfo(id, info)
       void legacy.loadConversations()
@@ -499,7 +522,13 @@ async function send() {
     }
     const files = pendingFiles.value.slice()
     const voice = pendingVoice.value
-    await v2.send(id, { text: text || voice?.text || '请查看附件', files, voice, resume: true })
+    await v2.send(id, {
+      text: text || voice?.text || '请查看附件',
+      model,
+      files,
+      voice,
+      resume: true,
+    })
     draft.value = ''
     pendingFiles.value = []
     pendingVoice.value = null
@@ -798,18 +827,8 @@ async function removeInbox(item: InboxInfo) {
 async function pickModel(value: string) {
   modelMenuOpen.value = false
   if (!value) return
-  const id = sessionId.value
-  if (!id) {
-    pendingModel.value = value
-    return
-  }
   if (value === effectiveModelId.value) return
-  try {
-    const info = await switchSessionModel(id, { id: value, provider_id: '', variant: null })
-    v2.setInfo(id, info)
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err)
-  }
+  pendingModel.value = value
 }
 
 

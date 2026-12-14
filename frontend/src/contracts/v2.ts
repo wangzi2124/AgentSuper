@@ -86,6 +86,7 @@ export interface VoiceAttachment {
 export interface PromptInput {
   id?: string | null
   text: string
+  model?: ModelRef | null
   files?: FileAttachment[]
   agents?: AgentAttachment[]
   skills?: SkillAttachment[]
@@ -287,6 +288,7 @@ export type MessageV2 =
 
 export interface InboxUserPayload {
   text: string
+  model?: ModelRef | null
   files?: FileAttachment[]
   agents?: AgentAttachment[]
   skills?: SkillAttachment[]

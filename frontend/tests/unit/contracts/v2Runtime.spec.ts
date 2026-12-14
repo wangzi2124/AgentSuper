@@ -203,6 +203,33 @@ describe('v2 runtime reducer', () => {
     expect(runtime.status.type).toBe('idle')
   })
 
+  it('updates the active session model when a model-selection event arrives', () => {
+    let runtime = emptyRuntime('s1')
+    runtime = applyV2Event(runtime, evt('session.created', {
+      session: {
+        id: 's1',
+        parent_id: null,
+        project_id: 'p1',
+        directory: '',
+        title: 'test',
+        agent: null,
+        model: { id: 'provider/old', provider_id: 'provider', variant: null },
+        status: 'idle',
+        outcome: null,
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0 },
+        time: { created: 1, updated: 1 },
+        metadata: {},
+      },
+    }))
+    runtime = applyV2Event(runtime, evt('session.model.selected', {
+      session_id: 's1',
+      model: { id: 'provider/new', provider_id: 'provider', variant: null },
+    }))
+
+    expect(runtime.info?.model?.id).toBe('provider/new')
+  })
+
   it('tracks the running assistant message and clears it when the turn ends', () => {
     let runtime = emptyRuntime('s1')
     runtime = applyV2Event(runtime, evt('session.execution.started', { session_id: 's1' }))

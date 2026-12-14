@@ -377,6 +377,9 @@ export function applyV2Event(
     case 'session.agent.selected':
       if (next.info) next.info = { ...next.info, agent: event.data.agent }
       break
+    case 'session.model.selected':
+      if (next.info) next.info = { ...next.info, model: event.data.model }
+      break
     case 'session.execution.succeeded':
     case 'session.execution.interrupted':
       next.status = { type: 'idle' }

@@ -158,11 +158,17 @@ def test_v2_prompt_without_resume_stays_in_inbox_and_can_cancel(client) -> None:
 
     admitted = client.post(
         f"/api/v2/session/{session_id}/prompt",
-        json={"id": "msg_waiting", "text": "先别执行检查", "resume": False},
+        json={
+            "id": "msg_waiting",
+            "text": "先别执行检查",
+            "model": {"id": "test/model", "provider_id": "test", "variant": None},
+            "resume": False,
+        },
     )
     assert admitted.status_code == 200
     inbox = client.get(f"/api/v2/session/{session_id}/inbox").json()["data"]
     assert [item["id"] for item in inbox] == ["msg_waiting"]
+    assert inbox[0]["item"]["payload"]["model"]["id"] == "test/model"
 
     updated = client.patch(
         f"/api/v2/session/{session_id}/inbox/msg_waiting",

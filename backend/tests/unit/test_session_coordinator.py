@@ -220,6 +220,48 @@ async def test_execution_failed_surfaces_friendly_provider_error(env):
     })
 
 
+async def test_item_model_is_switched_before_its_turn_starts(env, monkeypatch):
+    import app.snapshot.vfs as snapshots
+
+    coord = ExecutionCoordinator(env.ctx)
+    session = SimpleNamespace(model="provider/old", user_id="anonymous", tokens={})
+    env.ctx.sessions.get = lambda _sid: session
+    order: list[str] = []
+
+    async def switch_model(_session_id, target, *, force=False):
+        order.append("switch")
+        assert target == "provider/new"
+        assert force is True
+        session.model = target
+
+    async def stream_turn_events(*_args, **_kwargs):
+        order.append("stream")
+        raise RuntimeError("stop after verifying turn start")
+        yield  # pragma: no cover
+
+    env.ctx.switch_model = switch_model
+    env.ctx.stream_turn_events = stream_turn_events
+    env.ctx.vfs = object()
+    monkeypatch.setattr(snapshots, "snapshot_begin", lambda _vfs: 0)
+
+    with pytest.raises(RuntimeError, match="stop after verifying"):
+        await coord._run_item("ses_model", {
+            "id": "in_model",
+            "type": "user",
+            "prompt": {
+                "text": "next turn",
+                "model": {
+                    "id": "provider/new",
+                    "provider_id": "provider",
+                    "variant": None,
+                },
+            },
+        })
+
+    assert order == ["switch", "stream"]
+    assert "session.model.selected" in env.events
+
+
 async def test_execution_failed_persists_raw_error_to_chainlog(env, monkeypatch):
     from observability import chainlog
 
