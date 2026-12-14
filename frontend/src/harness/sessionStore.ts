@@ -24,6 +24,7 @@ import type {
 import { getV2EventStream } from './eventStream'
 import {
   applyV2Event,
+  applyV2Events,
   emptyRuntime,
   eventSessionId,
   type LivePlan,
@@ -33,6 +34,8 @@ import {
 const ERROR_DISMISS_MS = 15_000
 const REPLAY_PAGE_LIMIT = 500
 const REPLAY_MAX_PAGES = 20
+const DELTA_BATCH_MS = 16
+const BATCHED_DELTA_TYPES = new Set(['session.text.delta', 'session.reasoning.delta'])
 const TERMINAL_EVENT_TYPES = new Set([
   'session.execution.succeeded',
   'session.execution.failed',
@@ -56,6 +59,8 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   const activeSessionId = ref<string | null>(null)
   const hydrating = new Set<string>()
   const buffers = new Map<string, V2Event[]>()
+  const pendingDeltas = new Map<string, V2Event[]>()
+  const pendingDeltaTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let started = false
   let unsubscribeEvent: (() => void) | null = null
   let unsubscribeConnected: (() => void) | null = null
@@ -96,6 +101,25 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     runtimes.value[runtime.id] = runtime
   }
 
+  function flushPendingDeltas(sessionId: string): void {
+    const timer = pendingDeltaTimers.get(sessionId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      pendingDeltaTimers.delete(sessionId)
+    }
+    const events = pendingDeltas.get(sessionId)
+    if (!events?.length) return
+    pendingDeltas.delete(sessionId)
+    const runtime = runtimes.value[sessionId]
+    if (!runtime?.hydrated) {
+      const buffer = buffers.get(sessionId) ?? []
+      buffer.push(...events)
+      buffers.set(sessionId, buffer)
+      return
+    }
+    setRuntime(applyV2Events(runtime, events))
+  }
+
   async function replayFromCursor(sessionId: string, cursor: number): Promise<V2SessionRuntime | undefined> {
     const runtime = runtimes.value[sessionId]
     if (!runtime?.hydrated) return hydrate(sessionId)
@@ -104,8 +128,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
       const { events, cursor: nextCursor } = await replaySessionEventsPage(sessionId, afterSeq, REPLAY_PAGE_LIMIT)
       const current = runtimes.value[sessionId]
       if (!current?.hydrated) return hydrate(sessionId)
-      let next = current
-      for (const event of events) next = applyV2Event(next, event)
+      const next = applyV2Events(current, events)
       setRuntime(next)
       if (nextCursor.next == null) return next
       if (nextCursor.next <= afterSeq) return hydrate(sessionId)
@@ -119,14 +142,28 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     if (!sessionId) return
     if (event.type === 'session.execution.failed') scheduleErrorDismiss(sessionId)
     const runtime = ensureRuntime(sessionId)
-    if (!runtime.hydrated) {
+    if (!runtime.hydrated || hydrating.has(sessionId)) {
       const buffer = buffers.get(sessionId) ?? []
       buffer.push(event)
       buffers.set(sessionId, buffer)
       if (!hydrating.has(sessionId)) void hydrate(sessionId)
       return
     }
-    setRuntime(applyV2Event(runtime, event))
+    if (BATCHED_DELTA_TYPES.has(event.type)) {
+      const pending = pendingDeltas.get(sessionId) ?? []
+      pending.push(event)
+      pendingDeltas.set(sessionId, pending)
+      if (!pendingDeltaTimers.has(sessionId)) {
+        pendingDeltaTimers.set(
+          sessionId,
+          setTimeout(() => flushPendingDeltas(sessionId), DELTA_BATCH_MS),
+        )
+      }
+      return
+    }
+    flushPendingDeltas(sessionId)
+    const current = runtimes.value[sessionId] ?? runtime
+    setRuntime(applyV2Event(current, event))
     if (TERMINAL_EVENT_TYPES.has(event.type)) {
       if (event.type === 'session.execution.succeeded') {
         // 成功终态必须以权威消息为准重新 hydrate：实时回合把工具轮与最终答案合并在
@@ -143,6 +180,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
 
   async function hydrate(sessionId: string): Promise<V2SessionRuntime | undefined> {
     if (hydrating.has(sessionId)) return runtimes.value[sessionId]
+    flushPendingDeltas(sessionId)
     hydrating.add(sessionId)
     buffers.set(sessionId, [])
     try {
@@ -191,10 +229,9 @@ export const useV2SessionStore = defineStore('v2Session', () => {
         base.activeAssistantId = previous?.activeAssistantId ?? null
         base.compaction = previous?.compaction ?? null
       }
-      let next = base
-      for (const event of replayed) next = applyV2Event(next, event)
+      let next = applyV2Events(base, replayed)
       const buffered = buffers.get(sessionId) ?? []
-      for (const event of buffered) next = applyV2Event(next, event)
+      next = applyV2Events(next, buffered)
       setRuntime(next)
       return next
     } catch {
@@ -264,6 +301,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   }
 
   function stop(): void {
+    for (const sessionId of pendingDeltas.keys()) flushPendingDeltas(sessionId)
     started = false
     unsubscribeEvent?.()
     unsubscribeConnected?.()

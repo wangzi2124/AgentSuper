@@ -47,7 +47,13 @@ import { useAuthStore } from '../stores/auth'
 import { useSkillStore } from '../stores/skills'
 import { useChatSettingsStore } from '../stores/chatSettings'
 import { useV2SessionStore } from '../harness/sessionStore'
-import { isPlanVisible } from '../harness/runtime'
+import {
+  captureTimelineScrollAnchor,
+  findTimelineAnchorIndex,
+  isPlanVisible,
+  isTimelineMessageVisible,
+  timelineScrollTopForAnchor,
+} from '../harness/runtime'
 import { useStickToBottom } from '../harness/useStickToBottom'
 
 
@@ -908,14 +914,7 @@ function hasExecInfo(message: MessageV2): boolean {
  * 避免出现「一条空回答 / 中间旁白被当成回答」。
  */
 const renderedMessages = computed(() =>
-  messages.value.filter((message) => {
-    if (message.type === 'compaction') return false
-    if (message.type !== 'assistant') return true
-    if (isActiveMessage(message)) return true
-    const parts = textParts(message)
-    if (parts.some((part) => part.type === 'tool')) return false
-    return parts.some((part) => part.type === 'text' && part.text.trim().length > 0)
-  }),
+  messages.value.filter(message => isTimelineMessageVisible(message, activeAssistantId.value)),
 )
 
 const virtualizer = useVirtualizer(computed(() => ({
@@ -937,22 +936,44 @@ async function loadEarlierMessages(): Promise<void> {
   const node = scroller.value
   if (!id || !node) return
 
-  const anchor = virtualItems.value.find(item => item.end > node.scrollTop)
-  const anchorId = anchor ? renderedMessages.value[anchor.index]?.id : null
-  const anchorOffset = anchor ? anchor.start - node.scrollTop : 0
+  const scrollTop = node.scrollTop
+  const scrollerTop = node.getBoundingClientRect().top
+  const measuredItems = virtualItems.value.map(item => {
+    const row = node.querySelector<HTMLElement>(`[data-index="${item.index}"]`)
+    if (!row) return item
+    const rect = row.getBoundingClientRect()
+    const start = scrollTop + rect.top - scrollerTop
+    return { index: item.index, start, end: start + rect.height }
+  })
+  const anchor = captureTimelineScrollAnchor(
+    measuredItems,
+    renderedMessages.value,
+    scrollTop,
+  )
   try {
     const added = await v2.loadOlderMessages(id)
     if (!added) return
     await nextTick()
-    if (!anchorId) return
+    if (!anchor) return
 
-    const anchorIndex = renderedMessages.value.findIndex(message => message.id === anchorId)
+    const anchorIndex = findTimelineAnchorIndex(anchor.messageId, renderedMessages.value)
     if (anchorIndex < 0) return
     virtualizer.value.scrollToIndex(anchorIndex, { align: 'start', behavior: 'auto' })
     await nextTick()
-    const restoredAnchor = virtualizer.value.getVirtualItems()
-      .find(item => item.index === anchorIndex)
-    if (restoredAnchor) node.scrollTop = Math.max(0, restoredAnchor.start - anchorOffset)
+    await new Promise<void>(resolve => requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve())
+    }))
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const restoredAnchor = node.querySelector<HTMLElement>(`[data-index="${anchorIndex}"]`)
+      if (!restoredAnchor) break
+      const currentOffset = restoredAnchor.getBoundingClientRect().top
+        - node.getBoundingClientRect().top
+      const nextScrollTop = timelineScrollTopForAnchor(node.scrollTop, currentOffset, anchor.offset)
+      if (Math.abs(nextScrollTop - node.scrollTop) < 1) break
+      node.scrollTop = nextScrollTop
+      await nextTick()
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
   }

@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest'
 
 import type { V2Event } from '../../../src/contracts/v2'
 import { parseSseBuffer } from '../../../src/v2/eventStream'
-import { applyV2Event, emptyRuntime, isPlanVisible, type LivePlan } from '../../../src/v2/runtime'
+import {
+  applyV2Event,
+  applyV2Events,
+  captureTimelineScrollAnchor,
+  emptyRuntime,
+  findTimelineAnchorIndex,
+  isPlanVisible,
+  timelineScrollTopForAnchor,
+  type LivePlan,
+} from '../../../src/v2/runtime'
 
 let seq = 0
 function evt(type: string, data: Record<string, unknown>, id?: string): V2Event {
@@ -49,6 +58,85 @@ describe('v2 runtime reducer', () => {
     } else {
       throw new Error('expected assistant message')
     }
+  })
+
+  it('coalesces adjacent text deltas while retaining idempotence and durable sequence', () => {
+    const first = evt('session.text.delta', {
+      session_id: 's1',
+      assistant_message_id: 'a1',
+      ordinal: 0,
+      delta: 'hel',
+    }, 'delta-1')
+    first.durable = { aggregate_id: 's1', seq: 4, version: 2 }
+    const second = evt('session.text.delta', {
+      session_id: 's1',
+      assistant_message_id: 'a1',
+      ordinal: 0,
+      delta: 'lo',
+    }, 'delta-2')
+    second.durable = { aggregate_id: 's1', seq: 5, version: 2 }
+    const events = [first, second]
+
+    const runtime = applyV2Events(emptyRuntime('s1'), events)
+    const assistant = runtime.messages[0]
+    expect(assistant?.type).toBe('assistant')
+    if (assistant?.type === 'assistant') {
+      expect(assistant.content).toEqual([{ type: 'text', text: 'hello', ordinal: 0 }])
+    }
+    expect(runtime.seenEventIds).toEqual(['delta-1', 'delta-2'])
+    expect(runtime.lastDurableSeq).toBe(5)
+    expect(applyV2Events(runtime, events)).toBe(runtime)
+
+    const reasoning = applyV2Events(emptyRuntime('s1'), [
+      evt('session.reasoning.delta', {
+        session_id: 's1',
+        assistant_message_id: 'a2',
+        ordinal: 1,
+        delta: 'think',
+      }),
+      evt('session.reasoning.delta', {
+        session_id: 's1',
+        assistant_message_id: 'a2',
+        ordinal: 1,
+        delta: 'ing',
+      }),
+    ])
+    const reasoningAssistant = reasoning.messages[0]
+    expect(reasoningAssistant?.type).toBe('assistant')
+    if (reasoningAssistant?.type === 'assistant') {
+      expect(reasoningAssistant.content).toEqual([
+        { type: 'reasoning', text: 'thinking', ordinal: 1 },
+      ])
+    }
+  })
+
+  it('restores a stable visible message offset after older pages are prepended', () => {
+    const messages = ['m1', 'm2', 'm3'].map(id => ({
+      type: 'user' as const,
+      id,
+      time_created: 0,
+      text: id,
+    }))
+    const anchor = captureTimelineScrollAnchor(
+      [
+        { index: 0, start: 0, end: 80 },
+        { index: 1, start: 80, end: 200 },
+        { index: 2, start: 200, end: 300 },
+      ],
+      messages,
+      110,
+    )
+    expect(anchor).toEqual({ messageId: 'm2', offset: -30 })
+
+    const prepended = [
+      { type: 'user' as const, id: 'm0', time_created: 0, text: 'm0' },
+      ...messages,
+    ]
+    const anchorIndex = findTimelineAnchorIndex(anchor!.messageId, prepended)
+    expect(anchorIndex).toBe(2)
+    const restoredScrollTop = timelineScrollTopForAnchor(520, 40, anchor!.offset)
+    expect(40 - (restoredScrollTop - 520)).toBe(anchor.offset)
+    expect(timelineScrollTopForAnchor(0, 10, 30)).toBe(0)
   })
 
   it('updates a long history tail without copying unrelated runtime collections', () => {

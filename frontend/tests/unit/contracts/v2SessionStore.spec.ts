@@ -31,7 +31,7 @@ import {
   listPermissions,
   replaySessionEventsPage,
 } from '../../../src/api/v2'
-import type { FormInfo, InboxInfo } from '../../../src/contracts/v2'
+import type { FormInfo, InboxInfo, V2Event } from '../../../src/contracts/v2'
 import { useV2SessionStore } from '../../../src/v2/sessionStore'
 
 function inboxItem(delivery: 'steer' | 'queue'): InboxInfo {
@@ -131,6 +131,89 @@ describe('v2 session store inbox actions', () => {
     vi.mocked(getSession).mockClear()
     store.apply({ id: 'ok1', created: Date.now(), type: 'session.execution.succeeded', data: { session_id: 's1' } } as never)
     await vi.waitFor(() => { expect(getSession).toHaveBeenCalled() })
+  })
+
+  it('batches streamed text deltas and flushes before a following event', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useV2SessionStore()
+      await store.hydrate('s1')
+      const startEvent = {
+        id: 'text-start',
+        created: Date.now(),
+        type: 'session.text.started',
+        data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0 },
+      } satisfies V2Event
+      store.apply(startEvent)
+      const firstDelta = {
+        id: 'text-delta-1',
+        created: Date.now(),
+        type: 'session.text.delta',
+        data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'hel' },
+      } satisfies V2Event
+      const secondDelta = {
+        id: 'text-delta-2',
+        created: Date.now(),
+        type: 'session.text.delta',
+        data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'lo' },
+      } satisfies V2Event
+      store.apply(firstDelta)
+      store.apply(secondDelta)
+      expect(store.getRuntime('s1')?.messages.find(message => message.id === 'a1')).toMatchObject({
+        type: 'assistant',
+        content: [{ type: 'text', text: '' }],
+      })
+
+      const endEvent = {
+        id: 'text-end',
+        created: Date.now(),
+        type: 'session.text.ended',
+        data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0, text: 'hello' },
+      } satisfies V2Event
+      store.apply(endEvent)
+      const assistant = store.getRuntime('s1')?.messages.find(message => message.id === 'a1')
+      expect(assistant).toMatchObject({
+        type: 'assistant',
+        content: [{ type: 'text', text: 'hello' }],
+      })
+      expect(store.getRuntime('s1')?.seenEventIds).toEqual(
+        expect.arrayContaining(['text-delta-1', 'text-delta-2', 'text-end']),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('buffers live deltas that arrive during hydrate instead of losing them on replacement', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = useV2SessionStore()
+      await store.hydrate('s1')
+      let resolveMessages!: (page: Awaited<ReturnType<typeof listMessages>>) => void
+      const pendingMessages = new Promise<Awaited<ReturnType<typeof listMessages>>>((resolve) => {
+        resolveMessages = resolve
+      })
+      vi.mocked(listMessages).mockReturnValueOnce(pendingMessages)
+
+      const hydration = store.hydrate('s1')
+      const delta = {
+        id: 'during-hydrate',
+        created: Date.now(),
+        type: 'session.text.delta',
+        data: { session_id: 's1', assistant_message_id: 'a1', ordinal: 0, delta: 'live' },
+      } satisfies V2Event
+      store.apply(delta)
+      await vi.advanceTimersByTimeAsync(16)
+      resolveMessages({ data: [], cursor: { previous: null, next: null } })
+      await hydration
+
+      expect(store.getRuntime('s1')?.messages.find(message => message.id === 'a1')).toMatchObject({
+        type: 'assistant',
+        content: [{ type: 'text', text: 'live' }],
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('preserves live events that arrive while replay is in flight', async () => {

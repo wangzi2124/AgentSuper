@@ -32,6 +32,55 @@ export function isPlanVisible(plan: LivePlan | null): boolean {
   return plan.steps.some(step => step.status !== 'completed' && step.status !== 'cancelled')
 }
 
+export function isTimelineMessageVisible(
+  message: MessageV2,
+  activeAssistantId: string | null,
+): boolean {
+  if (message.type === 'compaction') return false
+  if (message.type !== 'assistant') return true
+  if (message.id === activeAssistantId) return true
+  return !message.content.some(part => part.type === 'tool')
+    && message.content.some(part => part.type === 'text' && part.text.trim().length > 0)
+}
+
+export interface TimelineItemPosition {
+  index: number
+  start: number
+  end: number
+}
+
+export interface TimelineScrollAnchor {
+  messageId: string
+  offset: number
+}
+
+export function captureTimelineScrollAnchor(
+  items: readonly TimelineItemPosition[],
+  messages: readonly MessageV2[],
+  scrollTop: number,
+): TimelineScrollAnchor | null {
+  const item = items.find(position => position.end > scrollTop)
+  const message = item ? messages[item.index] : undefined
+  return item && message
+    ? { messageId: message.id, offset: item.start - scrollTop }
+    : null
+}
+
+export function findTimelineAnchorIndex(
+  messageId: string,
+  messages: readonly MessageV2[],
+): number {
+  return messages.findIndex(message => message.id === messageId)
+}
+
+export function timelineScrollTopForAnchor(
+  currentScrollTop: number,
+  currentItemOffset: number,
+  anchorOffset: number,
+): number {
+  return Math.max(0, currentScrollTop + currentItemOffset - anchorOffset)
+}
+
 export interface V2SessionRuntime {
   id: string
   info: SessionInfoV2 | null
@@ -83,6 +132,9 @@ const INBOX_EVENTS = new Set([
 ])
 const PERMISSION_EVENTS = new Set(['permission.asked', 'permission.replied'])
 const FORM_EVENTS = new Set(['form.created', 'form.replied', 'form.cancelled'])
+type TextDeltaEvent = Extract<V2Event, { type: 'session.text.delta' }>
+type ReasoningDeltaEvent = Extract<V2Event, { type: 'session.reasoning.delta' }>
+type CoalescibleDeltaEvent = TextDeltaEvent | ReasoningDeltaEvent
 
 export function emptyRuntime(id: string): V2SessionRuntime {
   return {
@@ -629,6 +681,82 @@ export function applyV2Event(
     }
     default:
       break
+  }
+  return next
+}
+
+function deltaIdentity(event: V2Event): string | null {
+  if (event.type !== 'session.text.delta' && event.type !== 'session.reasoning.delta') {
+    return null
+  }
+  return `${event.type}:${event.data.session_id}:${event.data.assistant_message_id}:${event.data.ordinal}`
+}
+
+function isCoalescibleDelta(event: V2Event): event is CoalescibleDeltaEvent {
+  return event.type === 'session.text.delta' || event.type === 'session.reasoning.delta'
+}
+
+function mergeDeltas(events: CoalescibleDeltaEvent[]): CoalescibleDeltaEvent {
+  const first = events[0]!
+  if (first.type === 'session.text.delta') {
+    const textEvents = events.filter(
+      (event): event is TextDeltaEvent => event.type === 'session.text.delta',
+    )
+    return {
+      ...first,
+      data: { ...first.data, delta: textEvents.map(event => event.data.delta).join('') },
+    }
+  }
+  const reasoningEvents = events.filter(
+    (event): event is ReasoningDeltaEvent => event.type === 'session.reasoning.delta',
+  )
+  return {
+    ...first,
+    data: { ...first.data, delta: reasoningEvents.map(event => event.data.delta).join('') },
+  }
+}
+
+export function applyV2Events(
+  runtime: V2SessionRuntime,
+  events: V2Event[],
+): V2SessionRuntime {
+  let next = runtime
+  for (let index = 0; index < events.length;) {
+    const first = events[index]!
+    const identity = deltaIdentity(first)
+    if (identity === null) {
+      next = applyV2Event(next, first)
+      index += 1
+      continue
+    }
+
+    const group: V2Event[] = [first]
+    index += 1
+    while (index < events.length && deltaIdentity(events[index]!) === identity) {
+      group.push(events[index]!)
+      index += 1
+    }
+
+    const knownIds = new Set(next.seenEventIds)
+    const unique: CoalescibleDeltaEvent[] = []
+    for (const candidate of group) {
+      if (!isCoalescibleDelta(candidate) || knownIds.has(candidate.id)) continue
+      knownIds.add(candidate.id)
+      unique.push(candidate)
+    }
+    if (!unique.length) continue
+
+    const merged = mergeDeltas(unique)
+    next = applyV2Event(next, merged)
+    for (const event of unique) {
+      if (event.id !== merged.id) next.seenEventIds.push(event.id)
+      if (event.durable?.aggregate_id === next.id) {
+        next.lastDurableSeq = Math.max(next.lastDurableSeq, event.durable.seq)
+      }
+    }
+    if (next.seenEventIds.length > MAX_SEEN_EVENTS) {
+      next.seenEventIds.splice(0, next.seenEventIds.length - MAX_SEEN_EVENTS)
+    }
   }
   return next
 }
