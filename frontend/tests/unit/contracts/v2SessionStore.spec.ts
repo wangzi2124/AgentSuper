@@ -9,7 +9,6 @@ vi.mock('../../../src/api/v2', () => ({
   listMessages: vi.fn(),
   listPermissions: vi.fn(),
   prompt: vi.fn(),
-  replaySessionEvents: vi.fn(async () => []),
   replaySessionEventsPage: vi.fn(async (_id: string, afterSeq = 0) => ({ events: [], cursor: { after_seq: afterSeq, next: null } })),
 }))
 
@@ -123,6 +122,77 @@ describe('v2 session store inbox actions', () => {
     expect(store.getRuntime('s1')?.error?.message).toContain('额度已用')
     expect(listMessages).not.toHaveBeenCalled()
   })
+
+  it('hydrates through every replay page before applying the snapshot', async () => {
+    const store = useV2SessionStore()
+    await store.hydrate('s1')
+    store.getRuntime('s1')!.lastDurableSeq = 5
+    vi.mocked(replaySessionEventsPage)
+      .mockResolvedValueOnce({
+        events: [{
+          id: 'dur6',
+          created: 6,
+          type: 'session.agent.selected',
+          data: { session_id: 's1', agent: 'first-page' },
+          durable: { aggregate_id: 's1', seq: 6, version: 2 },
+        }] as never,
+        cursor: { after_seq: 5, next: 6 },
+      })
+      .mockResolvedValueOnce({
+        events: [{
+          id: 'dur7',
+          created: 7,
+          type: 'session.agent.selected',
+          data: { session_id: 's1', agent: 'second-page' },
+          durable: { aggregate_id: 's1', seq: 7, version: 2 },
+        }] as never,
+        cursor: { after_seq: 6, next: null },
+      })
+
+    await store.hydrate('s1')
+
+    expect(replaySessionEventsPage).toHaveBeenNthCalledWith(1, 's1', 5, 500)
+    expect(replaySessionEventsPage).toHaveBeenNthCalledWith(2, 's1', 6, 500)
+    expect(store.getRuntime('s1')?.info?.agent).toBe('second-page')
+    expect(store.getRuntime('s1')?.lastDurableSeq).toBe(7)
+  })
+
+  it('retains buffered events after hydration fails and applies them on retry', async () => {
+    const store = useV2SessionStore()
+    await store.hydrate('s1')
+    store.getRuntime('s1')!.lastDurableSeq = 5
+
+    let rejectReplay!: (error: Error) => void
+    vi.mocked(replaySessionEventsPage).mockReturnValueOnce(new Promise((_, reject) => {
+      rejectReplay = reject
+    }) as never)
+    const failedHydration = store.hydrate('s1')
+    await vi.waitFor(() => { expect(replaySessionEventsPage).toHaveBeenCalled() })
+    store.apply({
+      id: 'buffered6',
+      created: 6,
+      type: 'session.agent.selected',
+      data: { session_id: 's1', agent: 'buffered' },
+      durable: { aggregate_id: 's1', seq: 6, version: 2 },
+    } as never)
+    rejectReplay(new Error('temporary replay failure'))
+    await failedHydration
+
+    store.apply({
+      id: 'buffered7',
+      created: 7,
+      type: 'session.agent.selected',
+      data: { session_id: 's1', agent: 'later-buffered' },
+      durable: { aggregate_id: 's1', seq: 7, version: 2 },
+    } as never)
+    expect(store.getRuntime('s1')?.info?.agent).not.toBe('later-buffered')
+
+    await store.hydrate('s1')
+
+    expect(store.getRuntime('s1')?.info?.agent).toBe('later-buffered')
+    expect(store.getRuntime('s1')?.lastDurableSeq).toBe(7)
+  })
+
   it('falls back to full hydrate when replay pagination is stuck', async () => {
     const store = useV2SessionStore()
     await store.hydrate('s1')

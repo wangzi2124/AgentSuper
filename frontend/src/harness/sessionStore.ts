@@ -9,7 +9,6 @@ import {
   listMessages,
   listPermissions,
   prompt as promptApi,
-  replaySessionEvents,
   replaySessionEventsPage,
 } from '../api/v2'
 import type {
@@ -33,7 +32,8 @@ import {
 
 const ERROR_DISMISS_MS = 15_000
 const REPLAY_PAGE_LIMIT = 500
-const REPLAY_MAX_PAGES = 20
+const HYDRATE_RETRY_BASE_MS = 1_000
+const HYDRATE_RETRY_MAX_MS = 30_000
 const DELTA_BATCH_MS = 16
 const BATCHED_DELTA_TYPES = new Set(['session.text.delta', 'session.reasoning.delta'])
 const TERMINAL_EVENT_TYPES = new Set([
@@ -44,6 +44,7 @@ const TERMINAL_EVENT_TYPES = new Set([
   'session.compaction.failed',
 ])
 const errorDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const hydrateRetryAttempts = new Map<string, number>()
 
 function _livePlan(plan: PlanUpdatedData): LivePlan {
   return {
@@ -61,6 +62,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   const buffers = new Map<string, V2Event[]>()
   const pendingDeltas = new Map<string, V2Event[]>()
   const pendingDeltaTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const hydrateRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let started = false
   let unsubscribeEvent: (() => void) | null = null
   let unsubscribeConnected: (() => void) | null = null
@@ -101,6 +103,26 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     runtimes.value[runtime.id] = runtime
   }
 
+  function scheduleHydrateRetry(sessionId: string): void {
+    if (!started || hydrateRetryTimers.has(sessionId)) return
+    const attempt = hydrateRetryAttempts.get(sessionId) ?? 0
+    const delay = Math.min(
+      HYDRATE_RETRY_BASE_MS * (2 ** attempt),
+      HYDRATE_RETRY_MAX_MS,
+    )
+    hydrateRetryAttempts.set(sessionId, attempt + 1)
+    hydrateRetryTimers.set(sessionId, setTimeout(() => {
+      hydrateRetryTimers.delete(sessionId)
+      void hydrate(sessionId)
+    }, delay))
+  }
+
+  function clearHydrateRetry(sessionId: string): void {
+    const timer = hydrateRetryTimers.get(sessionId)
+    if (timer !== undefined) clearTimeout(timer)
+    hydrateRetryTimers.delete(sessionId)
+  }
+
   function flushPendingDeltas(sessionId: string): void {
     const timer = pendingDeltaTimers.get(sessionId)
     if (timer !== undefined) {
@@ -111,7 +133,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     if (!events?.length) return
     pendingDeltas.delete(sessionId)
     const runtime = runtimes.value[sessionId]
-    if (!runtime?.hydrated) {
+    if (!runtime?.hydrated || hydrating.has(sessionId) || buffers.has(sessionId)) {
       const buffer = buffers.get(sessionId) ?? []
       buffer.push(...events)
       buffers.set(sessionId, buffer)
@@ -123,18 +145,26 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   async function replayFromCursor(sessionId: string, cursor: number): Promise<V2SessionRuntime | undefined> {
     const runtime = runtimes.value[sessionId]
     if (!runtime?.hydrated) return hydrate(sessionId)
+    const events = await replayEventsAfterCursor(sessionId, cursor)
+    const current = runtimes.value[sessionId]
+    if (!current?.hydrated) return hydrate(sessionId)
+    const next = applyV2Events(current, events)
+    setRuntime(next)
+    return next
+  }
+
+  async function replayEventsAfterCursor(sessionId: string, cursor: number): Promise<V2Event[]> {
+    const events: V2Event[] = []
     let afterSeq = cursor
-    for (let page = 0; page < REPLAY_MAX_PAGES; page += 1) {
-      const { events, cursor: nextCursor } = await replaySessionEventsPage(sessionId, afterSeq, REPLAY_PAGE_LIMIT)
-      const current = runtimes.value[sessionId]
-      if (!current?.hydrated) return hydrate(sessionId)
-      const next = applyV2Events(current, events)
-      setRuntime(next)
-      if (nextCursor.next == null) return next
-      if (nextCursor.next <= afterSeq) return hydrate(sessionId)
-      afterSeq = nextCursor.next
+    while (true) {
+      const page = await replaySessionEventsPage(sessionId, afterSeq, REPLAY_PAGE_LIMIT)
+      events.push(...page.events)
+      if (page.cursor.next == null) return events
+      if (page.cursor.next <= afterSeq) {
+        throw new Error(`event replay cursor did not advance for ${sessionId}`)
+      }
+      afterSeq = page.cursor.next
     }
-    return hydrate(sessionId)
   }
 
   function apply(event: V2Event): void {
@@ -142,11 +172,13 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     if (!sessionId) return
     if (event.type === 'session.execution.failed') scheduleErrorDismiss(sessionId)
     const runtime = ensureRuntime(sessionId)
-    if (!runtime.hydrated || hydrating.has(sessionId)) {
+    if (!runtime.hydrated || hydrating.has(sessionId) || buffers.has(sessionId)) {
       const buffer = buffers.get(sessionId) ?? []
       buffer.push(event)
       buffers.set(sessionId, buffer)
-      if (!hydrating.has(sessionId)) void hydrate(sessionId)
+      if (!hydrating.has(sessionId) && !hydrateRetryTimers.has(sessionId)) {
+        void hydrate(sessionId)
+      }
       return
     }
     if (BATCHED_DELTA_TYPES.has(event.type)) {
@@ -180,10 +212,11 @@ export const useV2SessionStore = defineStore('v2Session', () => {
 
   async function hydrate(sessionId: string): Promise<V2SessionRuntime | undefined> {
     if (hydrating.has(sessionId)) return runtimes.value[sessionId]
-    flushPendingDeltas(sessionId)
+    clearHydrateRetry(sessionId)
     hydrating.add(sessionId)
-    buffers.set(sessionId, [])
+    if (!buffers.has(sessionId)) buffers.set(sessionId, [])
     try {
+      flushPendingDeltas(sessionId)
       const previous = runtimes.value[sessionId]
       const cursor = previous?.lastDurableSeq ?? 0
       const [info, messages, inbox, permissions, forms, plan, replayed] = await Promise.all([
@@ -194,7 +227,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
         listForms(sessionId, 'pending').catch(() => []),
         getSessionPlan(sessionId).catch(() => null),
         cursor > 0
-          ? replaySessionEvents(sessionId, cursor).catch(() => [])
+          ? replayEventsAfterCursor(sessionId, cursor)
           : Promise.resolve([] as V2Event[]),
       ])
       const fetchedIds = new Set(messages.data.map(message => message.id))
@@ -233,13 +266,13 @@ export const useV2SessionStore = defineStore('v2Session', () => {
       const buffered = buffers.get(sessionId) ?? []
       next = applyV2Events(next, buffered)
       setRuntime(next)
+      buffers.delete(sessionId)
+      hydrateRetryAttempts.delete(sessionId)
       return next
     } catch {
-      const runtime = runtimes.value[sessionId]
-      if (runtime) setRuntime({ ...runtime, hydrated: runtime.hydrated })
-      return runtime
+      scheduleHydrateRetry(sessionId)
+      return runtimes.value[sessionId]
     } finally {
-      buffers.delete(sessionId)
       hydrating.delete(sessionId)
     }
   }
@@ -309,6 +342,8 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     unsubscribeConnected = null
     for (const timer of errorDismissTimers.values()) clearTimeout(timer)
     errorDismissTimers.clear()
+    for (const timer of hydrateRetryTimers.values()) clearTimeout(timer)
+    hydrateRetryTimers.clear()
     getV2EventStream().stop()
   }
 
