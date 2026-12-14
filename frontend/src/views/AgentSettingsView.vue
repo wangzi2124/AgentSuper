@@ -417,7 +417,12 @@ onMounted(loadAll)
           </span>
           <div class="agent-actions">
             <button class="btn btn-sm" type="button" @click="openEdit(agent)">编辑</button>
-            <button class="btn btn-sm btn-danger" type="button" @click="removeAgent(agent)">删除</button>
+            <button
+              v-if="agent.source === (sessionId ? 'project' : 'global')"
+              class="btn btn-sm btn-danger"
+              type="button"
+              @click="removeAgent(agent)"
+            >删除</button>
           </div>
         </div>
       </div>

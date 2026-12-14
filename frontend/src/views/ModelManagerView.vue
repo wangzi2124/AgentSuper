@@ -328,6 +328,26 @@ async function openModelForm(m?: ModelInfo) {
 
 async function submitModel() {
   if (!modelForm.id.trim()) return
+  const contextLength = Number(modelForm.context_length)
+  if (!Number.isInteger(contextLength) || contextLength < 1024) {
+    mm.setError('上下文长度必须是至少 1024 的整数')
+    return
+  }
+  const maxOutputTokens = Number(modelForm.max_output_tokens)
+  if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 256) {
+    mm.setError('最大输出 tokens 必须是至少 256 的整数')
+    return
+  }
+  const prices = [
+    modelForm.input_price,
+    modelForm.output_price,
+    modelForm.cache_read_price,
+    modelForm.cache_write_price,
+  ]
+  if (prices.some(value => !Number.isFinite(Number(value)) || Number(value) < 0)) {
+    mm.setError('模型价格必须是大于或等于 0 的有效数字')
+    return
+  }
   let variants: Record<string, unknown> | undefined
   try {
     variants = modelForm.variants.trim() ? JSON.parse(modelForm.variants) : undefined
@@ -341,16 +361,16 @@ async function submitModel() {
     provider: modelForm.provider.trim() || (modelForm.id.split('/')[0] || ''),
     family: modelForm.family.trim() || modelForm.id.split('/')[1] || '',
     description: modelForm.description,
-    context_length: Number(modelForm.context_length) || 32768,
-    limits: { max_output_tokens: Number(modelForm.max_output_tokens) || 8192 },
+    context_length: contextLength,
+    limits: { max_output_tokens: maxOutputTokens },
     capabilities: { tool_use: modelForm.tool_use, vision: modelForm.vision, reasoning: modelForm.reasoning },
     thinking: modelForm.thinking || undefined,
     variants: variants as Record<string, Record<string, unknown>> | undefined,
     cost: {
-      input_per_1m: Number(modelForm.input_price) || 0,
-      output_per_1m: Number(modelForm.output_price) || 0,
-      cache_read_per_1m: Number(modelForm.cache_read_price) || 0,
-      cache_write_per_1m: Number(modelForm.cache_write_price) || 0,
+      input_per_1m: Number(modelForm.input_price),
+      output_per_1m: Number(modelForm.output_price),
+      cache_read_per_1m: Number(modelForm.cache_read_price),
+      cache_write_per_1m: Number(modelForm.cache_write_price),
     },
   }
   // 仅在保存成功时关闭弹窗：失败时保留用户输入，否则错误 toast 容易被错过

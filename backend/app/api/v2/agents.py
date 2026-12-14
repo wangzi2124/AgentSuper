@@ -76,7 +76,7 @@ async def list_agents(
     }
 
 
-@router.get("/agents/{name}")
+@router.get("/agents/{name:path}")
 async def get_agent(request: Request, name: str, session_id: str = "") -> dict:
     ctx = get_context(request)
     registry = load_registry(_workspace(ctx, session_id))
@@ -104,7 +104,7 @@ async def create_agent(request: Request, session_id: str = "") -> dict:
     return {"agent": _serialize(agent)}
 
 
-@router.patch("/agents/{name}")
+@router.patch("/agents/{name:path}")
 async def update_agent(request: Request, name: str, session_id: str = "") -> dict:
     ctx = get_context(request)
     payload = await request.json()
@@ -125,12 +125,16 @@ async def update_agent(request: Request, name: str, session_id: str = "") -> dic
     return {"agent": _serialize(agent)}
 
 
-@router.delete("/agents/{name}")
+@router.delete("/agents/{name:path}")
 async def remove_agent(request: Request, name: str, session_id: str = "", scope: str = "") -> dict:
     ctx = get_context(request)
     workspace = _workspace(ctx, session_id)
     chosen = _scope({"scope": scope}, workspace)
-    if not delete_agent(name, workspace=workspace, scope=chosen):
+    try:
+        deleted = delete_agent(name, workspace=workspace, scope=chosen)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail=f"agent definition not found in {chosen}: {name}")
     return {"deleted": name, "scope": chosen}
 

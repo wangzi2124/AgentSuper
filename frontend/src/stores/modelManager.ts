@@ -54,8 +54,8 @@ export const useModelManagerStore = defineStore('modelManager', () => {
     try {
       const data = await fetchProviderPresets()
       presets.value = data.presets || []
-    } catch {
-      presets.value = []
+    } catch (e) {
+      setError(`加载供应商字典失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       presetsLoading.value = false
     }

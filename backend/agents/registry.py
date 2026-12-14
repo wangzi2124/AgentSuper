@@ -278,10 +278,14 @@ def _target_dir(workspace: str | Path | None, scope: str) -> Path:
 
 
 def _safe_relpath(name: str) -> Path:
-    parts = [part for part in str(name or "").split("/") if part not in ("", ".", "..")]
-    if not parts:
-        raise ValueError("agent id is required")
-    return Path(*parts).with_suffix(".md")
+    parts = str(name or "").split("/")
+    if not parts or any(
+        part in ("", ".", "..") or re.fullmatch(r"[A-Za-z0-9_.-]+", part) is None
+        for part in parts
+    ):
+        raise ValueError("agent id must contain valid slash-separated path segments")
+    relative = Path(*parts)
+    return relative.parent / f"{relative.name}.md"
 
 
 def _dump_frontmatter(spec: dict[str, Any]) -> tuple[dict[str, Any], str]:

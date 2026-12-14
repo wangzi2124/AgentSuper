@@ -58,11 +58,13 @@ function defaults() {
 }
 
 const form = ref(defaults())
+const idError = ref('')
 
 watch(
   () => props.show,
   (visible) => {
     if (!visible) return
+    idError.value = ''
     const agent = props.agent
     if (agent) {
       form.value = {
@@ -99,9 +101,16 @@ function parsePermission(text: string): Record<string, string> {
 }
 
 function submit() {
-  if (!form.value.name.trim()) return
+  const name = form.value.name.trim()
+  if (!name) return
+  const segments = name.split('/')
+  if (segments.some(part => !/^[A-Za-z0-9_.-]+$/.test(part) || part === '.' || part === '..')) {
+    idError.value = 'ID 只能由字母、数字、点、下划线和连字符组成；嵌套 ID 用 / 分隔'
+    return
+  }
+  idError.value = ''
   emit('submit', {
-    name: form.value.name.trim(),
+    name,
     description: form.value.description.trim(),
     mode: form.value.mode,
     tier: form.value.tier,
@@ -134,13 +143,31 @@ function submit() {
         </div>
 
         <form class="agent-modal-body" @submit.prevent="submit">
-          <label>ID<input v-model="form.name" class="ctrl" :disabled="!!agent" required /></label>
+          <label>ID
+            <input
+              v-model="form.name"
+              class="ctrl"
+              :disabled="!!agent"
+              :aria-invalid="!!idError"
+              required
+              @input="idError = ''"
+            />
+          </label>
+          <p v-if="idError" class="agent-form-error" role="alert">{{ idError }}</p>
           <label>描述<input v-model="form.description" class="ctrl" /></label>
           <label>模式
             <select v-model="form.mode" class="ctrl">
               <option value="primary">primary</option>
               <option value="subagent">subagent</option>
               <option value="all">all</option>
+            </select>
+          </label>
+          <label>模型档位
+            <select v-model="form.tier" class="ctrl" aria-label="模型档位">
+              <option value="simple">simple</option>
+              <option value="medium">medium</option>
+              <option value="complex">complex</option>
+              <option value="reasoning">reasoning</option>
             </select>
           </label>
           <label>模型<input v-model="form.model" class="ctrl" placeholder="provider/model（可空）" /></label>
@@ -244,6 +271,7 @@ function submit() {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-glow);
 }
+.agent-form-error { margin: -6px 0 0; color: var(--danger, #dc2626); font-size: 12px; }
 .checks { display: flex; gap: 16px; font-size: 12px; }
 .checks label { flex-direction: row; align-items: center; gap: 6px; }
 .agent-modal-footer {

@@ -116,6 +116,36 @@ def test_save_and_delete_project_agent(tmp_path):
     assert not delete_agent("custom/checker", workspace=workspace, scope="project")
 
 
+def test_dotted_agent_ids_keep_their_names_and_do_not_collide(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    first = save_agent({"name": "team/review.v2"}, workspace=workspace, scope="project")
+    second = save_agent({"name": "team/review.v3"}, workspace=workspace, scope="project")
+
+    agent_dir = workspace / ".agentsuper" / "agents" / "team"
+    assert first.name == "team/review.v2"
+    assert second.name == "team/review.v3"
+    assert (agent_dir / "review.v2.md").is_file()
+    assert (agent_dir / "review.v3.md").is_file()
+    registry = load_registry(workspace)
+    assert registry.get("team/review.v2") is not None
+    assert registry.get("team/review.v3") is not None
+
+
+def test_agent_id_rejects_invalid_path_segments(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    for name in ("../outside", "team/../outside", "team\\outside", "team name/review"):
+        try:
+            save_agent({"name": name}, workspace=workspace, scope="project")
+        except ValueError as exc:
+            assert "valid slash-separated path segments" in str(exc)
+        else:
+            raise AssertionError(f"invalid agent id was accepted: {name}")
+
+
 def test_resolver_falls_back_to_build(tmp_path, monkeypatch):
     directory = tmp_path / "agents"
     _write(directory / "build.md", "---\nmode: primary\n---\n")

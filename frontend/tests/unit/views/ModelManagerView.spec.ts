@@ -123,6 +123,39 @@ describe('ModelManagerView 模型列表', () => {
     expect((wrapper.find('input[type="number"][min="256"]').element as HTMLInputElement).value)
       .toBe('64000')
   })
+
+  it('拒绝低于最小值的模型参数和负价格', async () => {
+    const mm = useModelManagerStore() as any
+    mm.setError.mockClear()
+    mm.addOrUpdateModel.mockClear()
+    const wrapper = mount(ModelManagerView)
+    await wrapper.findAll('button').find(b => b.text() === '+ 自定义模型')!.trigger('click')
+    await wrapper.find('input[placeholder="ollama/qwen2.5-coder:latest"]').setValue('custom/test')
+
+    const contextLength = wrapper.find('input[type="number"][min="1024"]')
+    const maxOutputTokens = wrapper.find('input[type="number"][min="256"]')
+    const prices = wrapper.findAll('input[type="number"][min="0"]')
+    const save = wrapper.find('.dialog.wide .form-footer .btn-primary')
+
+    await contextLength.setValue('1023')
+    await save.trigger('click')
+    expect(mm.setError).toHaveBeenLastCalledWith('上下文长度必须是至少 1024 的整数')
+
+    await contextLength.setValue('1024.5')
+    await save.trigger('click')
+    expect(mm.setError).toHaveBeenLastCalledWith('上下文长度必须是至少 1024 的整数')
+
+    await contextLength.setValue('1024')
+    await maxOutputTokens.setValue('255')
+    await save.trigger('click')
+    expect(mm.setError).toHaveBeenLastCalledWith('最大输出 tokens 必须是至少 256 的整数')
+
+    await maxOutputTokens.setValue('256')
+    await prices[0].setValue('-0.1')
+    await save.trigger('click')
+    expect(mm.setError).toHaveBeenLastCalledWith('模型价格必须是大于或等于 0 的有效数字')
+    expect(mm.addOrUpdateModel).not.toHaveBeenCalled()
+  })
 })
 
 describe('ModelManagerView 供应商字典', () => {
