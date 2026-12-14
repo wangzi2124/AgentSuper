@@ -15,7 +15,6 @@ import {
   replyForm,
   replyPermission,
   restoreTurnSnapshot,
-  stageRevert,
   switchSessionAgent,
   updateInboxDelivery,
 } from '../api/v2'
@@ -83,6 +82,7 @@ const recorder = new PressToTalkRecorder()
 const scroller = ref<HTMLElement | null>(null)
 const activeDiff = ref<{ messageId: string; diff: TurnDiff } | null>(null)
 const diffLoading = ref(false)
+const revertingMessageId = ref('')
 const copiedId = ref('')
 const inboxBusy = ref<Record<string, string>>({})
 const inboxDone = ref<Record<string, string>>({})
@@ -648,13 +648,16 @@ async function fork() {
 
 async function revertTo(messageId: string) {
   const id = sessionId.value
-  if (!id) return
+  if (!id || status.value !== 'idle' || revertingMessageId.value) return
+  if (!window.confirm('撤销此消息及其后的对话，并取消所有待执行消息？')) return
+  revertingMessageId.value = messageId
   try {
-    await stageRevert(id, messageId)
-    await commitRevert(id)
+    await commitRevert(id, messageId)
     await v2.hydrate(id)
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    revertingMessageId.value = ''
   }
 }
 
@@ -1359,7 +1362,12 @@ onBeforeUnmount(() => {
               <button class="v2-copy" title="复制这条消息" @click="copyMessage(message)">
                 {{ copiedId === message.id ? '已复制' : '复制' }}
               </button>
-              <button class="v2-revert" title="撤销到此消息" @click="revertTo(message.id)">撤销到此</button>
+              <button
+                class="v2-revert"
+                :disabled="status !== 'idle' || Boolean(revertingMessageId)"
+                :title="status === 'idle' ? '撤销到此消息' : '请先停止当前生成，再撤销'"
+                @click="revertTo(message.id)"
+              >撤销到此</button>
             </div>
           </div>
         </template>

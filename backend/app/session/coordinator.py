@@ -45,20 +45,29 @@ class ExecutionCoordinator:
         self._wake_seq: dict[str, int] = {}
         self._closed = False
         self._lock = asyncio.Lock()
+        self._session_operation_locks: dict[str, asyncio.Lock] = {}
 
     def is_running(self, session_id: str) -> bool:
         task = self._tasks.get(session_id)
         return bool(task and not task.done())
 
+    def session_operation_lock(self, session_id: str) -> asyncio.Lock:
+        lock = self._session_operation_locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._session_operation_locks[session_id] = lock
+        return lock
+
     async def wake(self, session_id: str) -> None:
-        async with self._lock:
-            if self._closed:
-                return
-            self._wake_seq[session_id] = self._wake_seq.get(session_id, 0) + 1
-            task = self._tasks.get(session_id)
-            if task is not None and not task.done():
-                return
-            self._tasks[session_id] = asyncio.create_task(self._drain(session_id))
+        async with self.session_operation_lock(session_id):
+            async with self._lock:
+                if self._closed:
+                    return
+                self._wake_seq[session_id] = self._wake_seq.get(session_id, 0) + 1
+                task = self._tasks.get(session_id)
+                if task is not None and not task.done():
+                    return
+                self._tasks[session_id] = asyncio.create_task(self._drain(session_id))
 
     def interrupt(self, session_id: str, resume: bool = False) -> bool:
         if not self.ctx.cancel_turn(session_id):

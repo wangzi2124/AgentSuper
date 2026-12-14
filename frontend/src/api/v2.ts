@@ -169,8 +169,11 @@ export async function stageRevert(
   )
 }
 
-export async function commitRevert(sessionId: string): Promise<unknown> {
-  return request(`/session/${encodeURIComponent(sessionId)}/revert/commit`, json('POST'))
+export async function commitRevert(sessionId: string, messageId: string): Promise<unknown> {
+  return request(
+    `/session/${encodeURIComponent(sessionId)}/revert/commit`,
+    json('POST', { message_id: messageId }),
+  )
 }
 
 export async function clearRevert(sessionId: string): Promise<void> {

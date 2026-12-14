@@ -205,6 +205,47 @@ def test_v2_revert_stage_commit_clears_after_user_message(client) -> None:
     assert session["id"] == session_id
 
 
+def test_v2_revert_cancels_pending_inbox_inputs(client) -> None:
+    created = client.post("/api/v2/session", json={"title": "v2 revert queue"})
+    session_id = created.json()["data"]["id"]
+    target = repo.append_message(session_id, "user", {"content": "keep this"}).id
+    queued = client.post(
+        f"/api/v2/session/{session_id}/prompt",
+        json={"id": "msg_queued_for_revert", "text": "discard this", "resume": False},
+    )
+    assert queued.status_code == 200
+
+    reverted = client.post(
+        f"/api/v2/session/{session_id}/revert/commit",
+        json={"message_id": target},
+    )
+
+    assert reverted.status_code == 200
+    assert client.get(f"/api/v2/session/{session_id}/inbox").json()["data"] == []
+    events = repo.list_events(session_id)
+    assert any(
+        event["type"] == "session.inbox.cancelled"
+        and event["data"]["inbox_id"] == "msg_queued_for_revert"
+        for event in events
+    )
+
+
+def test_v2_revert_rejects_running_session(client, monkeypatch) -> None:
+    created = client.post("/api/v2/session", json={"title": "v2 revert busy"})
+    session_id = created.json()["data"]["id"]
+    target = repo.append_message(session_id, "user", {"content": "keep this"}).id
+    ctx = client.app.state.platform
+    monkeypatch.setattr(ctx.v2_coordinator, "is_running", lambda _sid: True)
+
+    reverted = client.post(
+        f"/api/v2/session/{session_id}/revert/commit",
+        json={"message_id": target},
+    )
+
+    assert reverted.status_code == 409
+    assert repo.get_message(session_id, target) is not None
+
+
 def test_v2_session_list_and_get(client) -> None:
     created = client.post("/api/v2/session", json={"title": "v2 list"})
     session_id = created.json()["data"]["id"]

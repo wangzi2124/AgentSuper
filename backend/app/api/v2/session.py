@@ -46,6 +46,10 @@ class RevertStageV2(BaseModel):
     files: bool = False
 
 
+class RevertCommitV2(BaseModel):
+    message_id: Optional[str] = None
+
+
 class ForkV2(BaseModel):
     before: Optional[str] = None
 
@@ -538,28 +542,29 @@ async def prompt(
         "metadata": body.metadata,
         "voice": body.voice.model_dump() if body.voice else None,
     }
-    existed = repo.get_input(session_id, message_id) is not None
-    try:
-        repo.admit_input(
-            session_id, payload, delivery=body.delivery, input_id=message_id
-        )
-    except sqlite3.IntegrityError:
-        if repo.get_input(session_id, message_id) is None:
-            raise
-    item = repo.get_input(session_id, message_id)
-    if item is None:
-        raise HTTPException(status_code=500, detail="prompt admission failed")
-    if not existed:
-        await emit_event(
-            ctx,
-            "session.inbox.enqueued",
-            {
-                "session_id": session_id,
-                "inbox_id": item["id"],
-                "item": _inbox_item_v2(item)["item"],
-            },
-            session_id=session_id,
-        )
+    async with ctx.v2_coordinator.session_operation_lock(session_id):
+        existed = repo.get_input(session_id, message_id) is not None
+        try:
+            repo.admit_input(
+                session_id, payload, delivery=body.delivery, input_id=message_id
+            )
+        except sqlite3.IntegrityError:
+            if repo.get_input(session_id, message_id) is None:
+                raise
+        item = repo.get_input(session_id, message_id)
+        if item is None:
+            raise HTTPException(status_code=500, detail="prompt admission failed")
+        if not existed:
+            await emit_event(
+                ctx,
+                "session.inbox.enqueued",
+                {
+                    "session_id": session_id,
+                    "inbox_id": item["id"],
+                    "item": _inbox_item_v2(item)["item"],
+                },
+                session_id=session_id,
+            )
     if body.resume is not False:
         await ctx.v2_coordinator.wake(session_id)
     return {"data": _inbox_item_v2(item)}
@@ -675,32 +680,33 @@ async def compact(
 ) -> dict[str, Any]:
     _must_get(ctx, session_id)
     input_id = (body.id if body and body.id else "") or f"cmp_{uuid.uuid4().hex[:12]}"
-    try:
-        repo.admit_input(
-            session_id,
-            {"type": "compaction", "reason": "manual"},
-            delivery="steer",
-            input_id=input_id,
+    async with ctx.v2_coordinator.session_operation_lock(session_id):
+        try:
+            repo.admit_input(
+                session_id,
+                {"type": "compaction", "reason": "manual"},
+                delivery="steer",
+                input_id=input_id,
+            )
+        except sqlite3.IntegrityError:
+            # 同一 id 重复请求：幂等返回既有项（不重复入队/不重复压缩）。
+            existing = repo.get_input(session_id, input_id)
+            if existing is None:
+                raise
+            return {"data": _inbox_item_v2(existing)}
+        item = repo.get_input(session_id, input_id)
+        if item is None:
+            raise HTTPException(status_code=500, detail="compaction admission failed")
+        await emit_event(
+            ctx,
+            "session.inbox.enqueued",
+            {
+                "session_id": session_id,
+                "inbox_id": item["id"],
+                "item": _inbox_item_v2(item)["item"],
+            },
+            session_id=session_id,
         )
-    except sqlite3.IntegrityError:
-        # 同一 id 重复请求：幂等返回既有项（不重复入队/不重复压缩）。
-        existing = repo.get_input(session_id, input_id)
-        if existing is None:
-            raise
-        return {"data": _inbox_item_v2(existing)}
-    item = repo.get_input(session_id, input_id)
-    if item is None:
-        raise HTTPException(status_code=500, detail="compaction admission failed")
-    await emit_event(
-        ctx,
-        "session.inbox.enqueued",
-        {
-            "session_id": session_id,
-            "inbox_id": item["id"],
-            "item": _inbox_item_v2(item)["item"],
-        },
-        session_id=session_id,
-    )
     await ctx.v2_coordinator.wake(session_id)
     return {"data": _inbox_item_v2(item)}
 
@@ -712,36 +718,72 @@ async def revert_stage(
     ctx: PlatformContext = Depends(get_context),
 ) -> dict[str, Any]:
     _must_get(ctx, session_id)
-    if repo.get_message(session_id, body.message_id) is None:
-        raise HTTPException(status_code=404, detail="message not found")
-    state = {"message_id": body.message_id, "files": bool(body.files)}
-    repo.update_session(session_id, revert_state=state)
-    await emit_event(
-        ctx, "session.revert.staged", {"session_id": session_id, "revert": state},
-        session_id=session_id,
-    )
+    async with ctx.v2_coordinator.session_operation_lock(session_id):
+        session = _must_get(ctx, session_id)
+        if ctx.v2_coordinator.is_running(session_id) or str(session.status).lower() in {
+            "busy", "running", "retry",
+        }:
+            raise HTTPException(status_code=409, detail="stop the active turn before reverting")
+        if repo.get_message(session_id, body.message_id) is None:
+            raise HTTPException(status_code=404, detail="message not found")
+        state = {"message_id": body.message_id, "files": bool(body.files)}
+        repo.update_session(session_id, revert_state=state)
+        await emit_event(
+            ctx, "session.revert.staged", {"session_id": session_id, "revert": state},
+            session_id=session_id,
+        )
     return {"data": state}
 
 
 @router.post("/session/{session_id}/revert/commit")
 async def revert_commit(
     session_id: str,
+    body: RevertCommitV2 | None = None,
     ctx: PlatformContext = Depends(get_context),
 ) -> dict[str, Any]:
     _must_get(ctx, session_id)
-    info = repo.get_session(session_id)
-    state = info.revert_state if info is not None else None
-    if not state or not state.get("message_id"):
-        raise HTTPException(status_code=409, detail="no staged revert")
-    result = await ctx.revert_session(session_id, str(state["message_id"]))
-    repo.update_session(session_id, revert_state=None)
-    from app.session.form_cleanup import cancel_pending_forms as cleanup_forms
+    async with ctx.v2_coordinator.session_operation_lock(session_id):
+        session = _must_get(ctx, session_id)
+        if ctx.v2_coordinator.is_running(session_id) or str(session.status).lower() in {
+            "busy", "running", "retry",
+        }:
+            raise HTTPException(status_code=409, detail="stop the active turn before reverting")
+        info = repo.get_session(session_id)
+        staged = info.revert_state if info is not None else None
+        message_id = (
+            (body.message_id if body else None)
+            or (staged.get("message_id") if staged else None)
+        )
+        if not message_id:
+            raise HTTPException(status_code=409, detail="no staged revert")
+        if repo.get_message(session_id, str(message_id)) is None:
+            raise HTTPException(status_code=404, detail="message not found")
+        state = {
+            "message_id": str(message_id),
+            "files": (
+                bool(staged.get("files", False))
+                if staged and staged.get("message_id") == str(message_id)
+                else False
+            ),
+        }
+        pending = repo.list_inbox(session_id)
+        result = await ctx.revert_session(session_id, state["message_id"])
+        repo.clear_inputs(session_id)
+        repo.update_session(session_id, revert_state=None)
+        from app.session.form_cleanup import cancel_pending_forms as cleanup_forms
 
-    await cleanup_forms(ctx, session_id)
-    await emit_event(
-        ctx, "session.revert.committed", {"session_id": session_id, "revert": state},
-        session_id=session_id,
-    )
+        await cleanup_forms(ctx, session_id)
+        for item in pending:
+            await emit_event(
+                ctx,
+                "session.inbox.cancelled",
+                {"session_id": session_id, "inbox_id": item["id"]},
+                session_id=session_id,
+            )
+        await emit_event(
+            ctx, "session.revert.committed", {"session_id": session_id, "revert": state},
+            session_id=session_id,
+        )
     return {"data": result}
 
 
