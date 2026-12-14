@@ -42,8 +42,8 @@ export const useSkillStore = defineStore('skills', () => {
       skills.value = list
     } finally {
       loading.value = false
-      initialized.value = true
     }
+    initialized.value = true
   }
 
   /** 重新扫描（目录内容被外部改动后） */

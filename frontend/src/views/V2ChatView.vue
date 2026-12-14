@@ -56,6 +56,8 @@ import {
 } from '../harness/runtime'
 import { diffLines, toolDisplayInfo } from '../harness/toolDisplay'
 import { useStickToBottom } from '../harness/useStickToBottom'
+import { buildSlashPickerItems, getSlashPickerToken } from '../utils/slashPicker'
+import type { SlashPickerItem } from '../utils/slashPicker'
 
 
 const route = useRoute()
@@ -230,12 +232,8 @@ const showTopBtn = computed(() => scrollDirection.value === 'up' && !isNearTop.v
 const showBottomBtn = computed(() => scrollDirection.value === 'down' && !isNearBottom.value)
 
 // ── `/skills` 技能/命令与 `@` Agent 选择（参考 /skills 交互）────────────
-// 输入 `/skills` 弹出技能/命令；输入 `@` 弹出可用 Agent（如 general/explore）并插入 `@name`。
-const slashToken = computed(() => {
-  const match = /(^|\s)(\/\S*)$/.exec(draft.value)
-  if (!match) return null
-  return { start: draft.value.length - match[2].length, token: match[2].toLowerCase() }
-})
+// 在消息开头输入 `/skills` 弹出技能/命令；输入 `@` 弹出可用 Agent 并插入 `@name`。
+const slashToken = computed(() => getSlashPickerToken(draft.value))
 const slashTrigger = computed(
   () => (slashToken.value?.token === '/skills' ? slashToken.value.start : -1),
 )
@@ -255,28 +253,14 @@ const pickerMode = computed<'slash' | 'agent' | null>(() => {
   if (agentTrigger.value >= 0) return 'agent'
   return null
 })
-interface SlashItem {
-  name: string
-  description: string
-  kind: 'skill' | 'command' | 'agent'
-}
+type SlashItem = SlashPickerItem | { name: string; description: string; kind: 'agent' }
 const commandItems = ref<SlashCommandInfo[]>([])
 const commandsLoading = ref(false)
 const agentsLoading = ref(false)
-const slashAll = computed<SlashItem[]>(() => [
-  ...skillStore.skills
-    .filter((skill) => skill.enabled)
-    .map((skill) => ({
-      name: skill.name,
-      description: skill.description || '',
-      kind: 'skill' as const,
-    })),
-  ...commandItems.value.map((command) => ({
-    name: command.name,
-    description: command.description || (command.agent ? `Agent: ${command.agent}` : ''),
-    kind: 'command' as const,
-  })),
-])
+const skillLoadError = ref('')
+const slashAll = computed<SlashItem[]>(() =>
+  buildSlashPickerItems(skillStore.skills, commandItems.value),
+)
 const AGENT_MENTION_ALLOW = ['general', 'explore'] as const
 const AGENT_MENTION_DEFAULT_DESC: Record<string, string> = {
   general: '通用任务处理',
@@ -323,12 +307,22 @@ const slashFiltered = computed(() => {
   )
 })
 
+async function loadSlashSkills() {
+  if (skillStore.loading) return
+  skillLoadError.value = ''
+  try {
+    await skillStore.fetchAll()
+  } catch (err) {
+    skillLoadError.value = `技能列表加载失败：${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
 watch([slashOpen, pickerMode], ([open, mode]) => {
   if (!open) return
   slashActive.value = 0
   slashSearch.value = ''
   if (mode === 'slash') {
-    if (!skillStore.initialized) void skillStore.fetchAll()
+    if (!skillStore.initialized) void loadSlashSkills()
     void ensureCommands()
   } else if (mode === 'agent') {
     agentsLoading.value = true
@@ -1632,6 +1626,10 @@ onBeforeUnmount(() => {
             :placeholder="pickerMode === 'agent' ? '搜索 Agent…（↑↓ 选择，Enter 插入，Esc 关闭）' : '搜索技能或命令…（↑↓ 选择，Enter 插入，Esc 关闭）'"
             @keydown="onSlashSearchKeydown"
           />
+          <div v-if="pickerMode === 'slash' && skillLoadError" class="slash-load-error" role="alert">
+            <span>{{ skillLoadError }}</span>
+            <button type="button" @click="loadSlashSkills">重试</button>
+          </div>
           <div v-if="(pickerMode === 'agent' ? agentsLoading : (skillStore.loading || commandsLoading)) && !slashFiltered.length" class="slash-empty">加载中…</div>
           <div v-else-if="!slashFiltered.length" class="slash-empty">{{ pickerMode === 'agent' ? '没有可用 Agent' : '没有匹配的技能或命令' }}</div>
           <div v-else ref="slashListRef" class="slash-list">
