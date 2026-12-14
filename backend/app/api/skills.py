@@ -7,7 +7,7 @@
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api.deps import require_admin
@@ -63,11 +63,11 @@ def _loader(request: Request):
 
 
 async def _refresh(request: Request, loader) -> None:
-    """热重建 LangGraph 工具表（新增/编辑/删除/启停后都要调）。"""
+    """Persist skill sources and invalidate workspace-specific skill snapshots."""
     registry.save_sources(str(loader.skills_dir), loader.extra_dir_strings())
-    agent = getattr(request.app.state, "agent", None)
-    if agent is not None and hasattr(agent, "refresh_tools"):
-        await agent.refresh_tools()
+    platform = getattr(request.app.state, "platform", None)
+    if platform is not None:
+        platform.invalidate_skill_loader_cache()
 
 
 def _sources_payload(loader) -> dict:
@@ -81,9 +81,24 @@ def _sources_payload(loader) -> dict:
 # ── 列表 / 详情 ────────────────────────────────────────────────────────
 
 @router.get("/")
-async def list_skills(request: Request):
+async def list_skills(
+    request: Request,
+    session_id: str | None = None,
+    x_user_id: str | None = Header(default=None),
+):
     """获取所有可用技能的列表（含来源标记）。"""
-    loader = _loader(request)
+    if session_id:
+        from app.deps import get_context
+
+        platform = get_context(request)
+        session = platform.sessions.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        if session.user_id not in ("anonymous", x_user_id or "anonymous"):
+            raise HTTPException(status_code=403, detail="forbidden")
+        loader = platform.skill_loader_for(session_id)
+    else:
+        loader = _loader(request)
     out = []
     for s in loader.list():
         d = s.to_dict()

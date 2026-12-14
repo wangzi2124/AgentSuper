@@ -25,6 +25,7 @@ async def install_skill_catalog(request: Request) -> dict:
     names = payload.get("names") if isinstance(payload.get("names"), list) else None
     result = install_catalog(url, loader.skills_dir, names=names)
     loader.load_all()
+    ctx.invalidate_skill_loader_cache()
     return result
 
 

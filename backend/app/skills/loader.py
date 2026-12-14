@@ -1,4 +1,5 @@
 import logging
+import re
 import shutil
 from pathlib import Path
 from typing import List, Optional
@@ -6,8 +7,7 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
-# 技能名不允许出现的字符（跨平台安全 + 阻断路径穿越）
-_ILLEGAL_NAME_CHARS = set('/\\:*?"<>|')
+_SKILL_NAME_RE = re.compile(r"^[\w.-]+$")
 
 # [递归技能发现] 嵌套扫描的深度上限（根=0，skills/<分类>/<名字>/SKILL.md 只需 2 层）
 _MAX_SCAN_DEPTH = 4
@@ -200,7 +200,7 @@ class SkillLoader:
             meta, _body = _split_frontmatter(content)
 
             name = str(meta.get("name") or fallback_name or path.stem).strip()
-            description = meta.get("description", "") or content[:200].strip()
+            description = meta.get("description", "") or _body[:200].strip()
 
             return Skill(
                 name=name,
@@ -396,16 +396,23 @@ def _split_frontmatter(content: str) -> tuple[dict, str]:
 
     任何异常形态（无 frontmatter、YAML 非法、顶层不是映射）都退回 (空字典, 全文)。
     """
-    parts = content.split("---", 2)
-    if len(parts) < 3 or parts[0].strip() != "":
+    lines = content.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        return {}, content
+    closing = next(
+        (index for index, line in enumerate(lines[1:], start=1)
+         if line.rstrip("\r\n") == "---"),
+        None,
+    )
+    if closing is None:
         return {}, content
     try:
-        meta = yaml.safe_load(parts[1]) or {}
+        meta = yaml.safe_load("".join(lines[1:closing])) or {}
     except yaml.YAMLError:
         return {}, content
     if not isinstance(meta, dict):
         return {}, content
-    return meta, parts[2].lstrip("\n")
+    return meta, "".join(lines[closing + 1:]).lstrip("\r\n")
 
 
 def _safe_resolve(p: Path) -> str:
@@ -416,15 +423,14 @@ def _safe_resolve(p: Path) -> str:
 
 
 def _validate_name(name: str) -> str:
-    """校验技能名：非空、无路径分隔符/非法字符、非 . / ..（防路径穿越）。"""
+    """Validate a slash-invokable skill name that is also a safe path component."""
     n = str(name or "").strip()
     if not n:
         raise ValueError("技能名不能为空")
     if n in (".", ".."):
         raise ValueError(f"非法技能名: {n}")
-    bad = _ILLEGAL_NAME_CHARS & set(n)
-    if bad:
-        raise ValueError(f"技能名含非法字符 {''.join(sorted(bad))}: {n}")
+    if not _SKILL_NAME_RE.fullmatch(n):
+        raise ValueError("技能名仅支持字母、数字、下划线、点号和连字符")
     if len(n) > 64:
         raise ValueError("技能名过长（上限 64 字符）")
     return n

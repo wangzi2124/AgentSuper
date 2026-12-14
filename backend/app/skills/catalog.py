@@ -9,7 +9,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_SAFE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SAFE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 def fetch_catalog(url: str, *, timeout: float = 15.0) -> list[dict[str, Any]]:
@@ -48,14 +48,18 @@ def install_skill(url: str, name: str, target_root: str | Path, *, timeout: floa
 
     from net.egress import httpx_client_kwargs
 
-    if not _SAFE.match(name):
+    if not _SAFE.fullmatch(name) or name in {".", ".."}:
         raise ValueError(f"unsafe skill name: {name}")
+    root = Path(target_root).resolve()
+    skill_dir = (root / name).resolve()
+    if skill_dir == root or root not in skill_dir.parents:
+        raise ValueError(f"unsafe skill path: {name}")
     kwargs = httpx_client_kwargs()
     kwargs.pop("timeout", None)
     response = httpx.get(url, timeout=timeout, follow_redirects=True, **kwargs)
     response.raise_for_status()
     body = response.text
-    target = Path(target_root) / name / "SKILL.md"
+    target = skill_dir / "SKILL.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(body, encoding="utf-8")
     return target

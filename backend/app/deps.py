@@ -940,6 +940,12 @@ class PlatformContext:
             logger.warning("project skill loader failed, using global", exc_info=True)
             return self.skill_loader
 
+    def invalidate_skill_loader_cache(self) -> None:
+        """Drop per-workspace snapshots after the shared skill sources change."""
+        cache = getattr(self, "_skill_loader_cache", None)
+        if cache is not None:
+            cache.clear()
+
     def _parse_agent_mention(self, question: str, session_id: str) -> tuple[str, str]:
         """Parse ``@general`` / ``@explore`` style mentions into a subtask agent.
 

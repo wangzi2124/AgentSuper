@@ -55,6 +55,28 @@ def test_rejects_unsafe_name(tmp_path, monkeypatch):
         raise AssertionError("must reject")
 
 
+def test_rejects_dot_segment_and_symlink_escape(tmp_path, monkeypatch):
+    called = []
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: called.append(args))
+
+    with pytest.raises(ValueError, match="unsafe skill name"):
+        catalog.install_skill("https://x/a", "..", tmp_path)
+
+    root = tmp_path / "skills"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = root / "escape"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+
+    with pytest.raises(ValueError, match="unsafe skill path"):
+        catalog.install_skill("https://x/a", "escape", root)
+    assert called == []
+
+
 @pytest.mark.asyncio
 async def test_catalog_install_endpoint_requires_admin(monkeypatch):
     def deny(_request):

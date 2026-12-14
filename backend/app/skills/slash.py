@@ -7,7 +7,7 @@ from typing import Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-_SLASH_RE = re.compile(r"^\s*/([\w\-/\u4e00-\u9fff]+)\s*(.*)$", re.DOTALL)
+_SLASH_RE = re.compile(r"^\s*/([\w./\-\u4e00-\u9fff]+)\s*(.*)$", re.DOTALL)
 _EMPTY_HINT_SKILL = "（用户只输入了技能命令，未附带具体请求。请先按该技能的工作流，向用户确认必要信息。）"
 _EMPTY_HINT_PLUGIN = "（用户只输入了插件命令，未附带具体请求。请根据插件说明，协助用户合理使用该插件提供的能力。）"
 
@@ -22,17 +22,19 @@ def _skill_policy_block(name: str) -> str | None:
 
     Direct ``/skill`` / ``@skill`` injection bypasses the tool loop, so it must
     honour the same ``skill`` / ``skill.use`` hard policies the ``load_skill_*``
-    tool does. Missing policy infrastructure is treated as "no block".
+    tool does. If policy evaluation fails, invocation is denied.
     """
     try:
         from execution.access import policy_block_for
-    except Exception:  # noqa: BLE001
-        return None
+    except Exception:
+        logger.exception("skill policy check unavailable for %s", name)
+        return "技能策略检查不可用，已拒绝调用"
     for action in ("skill.use", "skill"):
         try:
             reason = policy_block_for(action, name)
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception:
+            logger.exception("skill policy evaluation failed for %s (%s)", name, action)
+            return "技能策略检查失败，已拒绝调用"
         if reason:
             return reason
     return None
@@ -84,7 +86,7 @@ def apply_slash_skill(question: str, loader: Any = None, plugin_loader: Any = No
 
     m = _SLASH_RE.match(question or "")
     if not m:
-        direct = re.match(r"^\s*@([\w\-/]+)\s+(.*)$", question or "", re.DOTALL)
+        direct = re.match(r"^\s*@([\w./\-\u4e00-\u9fff]+)\s+(.*)$", question or "", re.DOTALL)
         if direct and loader is not None:
             name = direct.group(1)
             rest = direct.group(2).strip()

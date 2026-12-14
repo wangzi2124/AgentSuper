@@ -10,8 +10,9 @@ async function unwrapError(res: Response, fallback: string): Promise<Error> {
 }
 
 // 获取所有技能列表（受管库 + 外部源）
-export async function listSkills(): Promise<Skill[]> {
-  const res = await fetchWithTimeout(BASE + '/')
+export async function listSkills(sessionId?: string | null): Promise<Skill[]> {
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+  const res = await fetchWithTimeout(BASE + '/' + query)
   if (!res.ok) throw await unwrapError(res, 'Failed to list skills')
   return res.json()
 }

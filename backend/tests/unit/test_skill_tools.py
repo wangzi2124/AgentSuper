@@ -33,8 +33,41 @@ class _Loader:
 def test_parse_slash_command():
     assert parse_slash_command("/docx 帮我改文档") == "docx"
     assert parse_slash_command("  /novel-writing") == "novel-writing"
+    assert parse_slash_command("/skill.v1 执行") == "skill.v1"
     assert parse_slash_command("你好") is None
     assert parse_slash_command("/etc/hosts 是什么") == "etc/hosts"
+
+
+def test_empty_description_toggle_keeps_frontmatter_and_disabled_state(tmp_path):
+    loader = SkillLoader(str(tmp_path / "skills"))
+    loader.create_skill("docx", content="DOCX BODY")
+
+    loader.toggle("docx", False)
+    loader.load_all()
+
+    assert loader.get("docx").enabled is False
+    assert loader.get_skill_body("docx").strip() == "DOCX BODY"
+
+
+def test_frontmatter_delimiters_inside_values_are_not_boundaries():
+    from app.skills.loader import _split_frontmatter
+
+    metadata, body = _split_frontmatter(
+        '---\nname: docx\ndescription: "Need --- in this description"\n---\n\nbody\n---\nend\n'
+    )
+
+    assert metadata["description"] == "Need --- in this description"
+    assert body == "body\n---\nend\n"
+
+
+def test_skill_name_validation_matches_slash_invocation():
+    from app.skills.loader import _validate_name
+
+    assert _validate_name("skill.v1") == "skill.v1"
+    with pytest.raises(ValueError, match="技能名仅支持"):
+        _validate_name("skill name")
+    with pytest.raises(ValueError, match="非法技能名"):
+        _validate_name("..")
 
 
 def test_slash_injects_skill_body_and_strips_prefix():
@@ -116,3 +149,30 @@ def test_toggle_persistence_failure_restores_state_and_raises(tmp_path, monkeypa
 
     assert loader.get("docx") is skill
     assert skill.enabled is True
+
+
+def test_workspace_skill_loader_cache_invalidates_after_skill_changes(tmp_path):
+    from types import SimpleNamespace
+
+    from app.deps import PlatformContext
+
+    managed = SkillLoader(str(tmp_path / "managed"))
+    managed.create_skill("docx", description="Document workflow", content="body")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    ctx = SimpleNamespace(
+        skill_loader=managed,
+        session_workspace=lambda _session_id: str(workspace),
+    )
+
+    cached = PlatformContext.skill_loader_for(ctx, "s1")
+    managed.toggle("docx", False)
+    managed.create_skill("new-skill", description="New workflow", content="new body")
+    assert cached.get("docx").enabled is True
+    assert cached.get("new-skill") is None
+
+    PlatformContext.invalidate_skill_loader_cache(ctx)
+    refreshed = PlatformContext.skill_loader_for(ctx, "s1")
+    assert refreshed is not cached
+    assert refreshed.get("docx").enabled is False
+    assert refreshed.get("new-skill") is not None

@@ -60,6 +60,25 @@ def test_slash_skill_allowed_without_policy(monkeypatch, tmp_path):
     assert "SKILL BODY" in out
 
 
+def test_slash_skill_fails_closed_when_policy_evaluation_raises(monkeypatch, tmp_path):
+    import execution.access as access
+
+    monkeypatch.setattr(
+        access,
+        "policy_block_for",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("policy unavailable")),
+    )
+    monkeypatch.setattr(
+        "app.commands.load_commands", lambda workspace=None: _NoCommands()
+    )
+
+    out, name = apply_slash_skill("/docx 转 PDF", _Loader(), workspace=tmp_path)
+
+    assert name == "docx"
+    assert "策略检查失败" in out
+    assert "SKILL BODY" not in out
+
+
 class _NoCommands:
     def get(self, name):
         return None

@@ -44,7 +44,8 @@ import { PressToTalkRecorder } from '../voice/recorder'
 import { useModelManagerStore } from '../stores/modelManager'
 import { useMultiAgentStore } from '../stores/multiAgent'
 import { useAuthStore } from '../stores/auth'
-import { useSkillStore } from '../stores/skills'
+import { listSkills } from '../api/skills'
+import type { Skill } from '../types'
 import { useChatSettingsStore } from '../stores/chatSettings'
 import { useV2SessionStore } from '../harness/sessionStore'
 import {
@@ -66,7 +67,6 @@ const v2 = useV2SessionStore()
 const models = useModelManagerStore()
 const legacy = useMultiAgentStore()
 const auth = useAuthStore()
-const skillStore = useSkillStore()
 const chatSettings = useChatSettingsStore()
 
 const draft = ref('')
@@ -257,9 +257,12 @@ type SlashItem = SlashPickerItem | { name: string; description: string; kind: 'a
 const commandItems = ref<SlashCommandInfo[]>([])
 const commandsLoading = ref(false)
 const agentsLoading = ref(false)
+const slashSkills = ref<Skill[]>([])
+const slashSkillsLoading = ref(false)
 const skillLoadError = ref('')
+let slashSkillsRequest = 0
 const slashAll = computed<SlashItem[]>(() =>
-  buildSlashPickerItems(skillStore.skills, commandItems.value),
+  buildSlashPickerItems(slashSkills.value, commandItems.value),
 )
 const AGENT_MENTION_ALLOW = ['general', 'explore'] as const
 const AGENT_MENTION_DEFAULT_DESC: Record<string, string> = {
@@ -308,12 +311,19 @@ const slashFiltered = computed(() => {
 })
 
 async function loadSlashSkills() {
-  if (skillStore.loading) return
+  const requestId = ++slashSkillsRequest
+  const requestedSession = sessionId.value || null
+  slashSkillsLoading.value = true
   skillLoadError.value = ''
   try {
-    await skillStore.fetchAll()
+    const skills = await listSkills(requestedSession)
+    if (requestId === slashSkillsRequest) slashSkills.value = skills
   } catch (err) {
-    skillLoadError.value = `技能列表加载失败：${err instanceof Error ? err.message : String(err)}`
+    if (requestId === slashSkillsRequest) {
+      skillLoadError.value = `技能列表加载失败：${err instanceof Error ? err.message : String(err)}`
+    }
+  } finally {
+    if (requestId === slashSkillsRequest) slashSkillsLoading.value = false
   }
 }
 
@@ -322,7 +332,7 @@ watch([slashOpen, pickerMode], ([open, mode]) => {
   slashActive.value = 0
   slashSearch.value = ''
   if (mode === 'slash') {
-    if (!skillStore.initialized) void loadSlashSkills()
+    void loadSlashSkills()
     void ensureCommands()
   } else if (mode === 'agent') {
     agentsLoading.value = true
@@ -331,6 +341,9 @@ watch([slashOpen, pickerMode], ([open, mode]) => {
   void nextTick(() => {
     if (slashListRef.value) slashListRef.value.scrollTop = 0
     slashSearchRef.value?.focus()
+  })
+  watch(sessionId, () => {
+    if (slashOpen.value && pickerMode.value === 'slash') void loadSlashSkills()
   })
 })
 watch(slashFiltered, () => {
@@ -1630,7 +1643,7 @@ onBeforeUnmount(() => {
             <span>{{ skillLoadError }}</span>
             <button type="button" @click="loadSlashSkills">重试</button>
           </div>
-          <div v-if="(pickerMode === 'agent' ? agentsLoading : (skillStore.loading || commandsLoading)) && !slashFiltered.length" class="slash-empty">加载中…</div>
+          <div v-if="(pickerMode === 'agent' ? agentsLoading : (slashSkillsLoading || commandsLoading)) && !slashFiltered.length" class="slash-empty">加载中…</div>
           <div v-else-if="!slashFiltered.length" class="slash-empty">{{ pickerMode === 'agent' ? '没有可用 Agent' : '没有匹配的技能或命令' }}</div>
           <div v-else ref="slashListRef" class="slash-list">
             <button
