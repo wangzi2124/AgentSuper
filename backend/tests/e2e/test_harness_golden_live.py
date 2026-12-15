@@ -143,9 +143,22 @@ async def test_e2e03_kb_answer_uses_retrieved_fact(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_e2e06_real_compression_preserves_fact():
+async def test_e2e06_real_compression_preserves_fact(monkeypatch):
+    from config import settings
     from langchain_core.messages import AIMessage, HumanMessage
-    from harness.compression import CompactionPolicy, ContextCompactor
+    from cognition.compressor import compression_summary_errors
+    from harness.compression_agent import CompressionAgent
+    from graph.nodes.compress import make_compress_node
+
+    raw_summaries = []
+    summarize = CompressionAgent.summarize
+
+    async def capture_summary(agent, existing_summary, serialized):
+        summary = await summarize(agent, existing_summary, serialized)
+        raw_summaries.append(summary)
+        return summary
+
+    monkeypatch.setattr(CompressionAgent, "summarize", capture_summary)
 
     messages = []
     for i in range(30):
@@ -155,23 +168,25 @@ async def test_e2e06_real_compression_preserves_fact():
     messages.append(HumanMessage(content="Thanks, continue.", id="critical"))
 
     model = TierModel(tier="auto", timeout=120)
+    monkeypatch.setattr(settings, "compaction_tail_turns", 0)
     token = set_request_model(_MODEL)
     try:
-        out = await ContextCompactor().compress(
-            messages,
-            existing_summary="",
-            model=model,
-            policy=CompactionPolicy.for_auto(
-                usable=0,
-                keep_recent=2,
-                legacy=True,
-            ),
+        out = await make_compress_node(model=model)(
+            {
+                "messages": messages,
+                "compress_threshold": 1,
+                "keep_recent_tokens": 0,
+            }
         )
     finally:
         reset_request_model(token)
 
-    assert out.triggered is True
-    assert "ORION-42" in out.summary or "/work/app.py" in out.summary
+    assert out["context_compressed"] is True
+    assert "ORION-42" in out["context_summary"] or "/work/app.py" in out["context_summary"]
+    assert [message.id for message in out["messages"].value] == ["critical"]
+    assert out["context_tail_start_id"] == "critical"
+    assert raw_summaries
+    assert all(not compression_summary_errors(summary) for summary in raw_summaries)
 
 
 @pytest.mark.asyncio
