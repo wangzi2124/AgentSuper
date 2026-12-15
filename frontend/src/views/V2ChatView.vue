@@ -10,6 +10,7 @@ import {
   createSession,
   fetchTurnDiff,
   forkSession,
+  interruptSession,
   listAgents,
   listMessages,
   replyForm,
@@ -83,6 +84,8 @@ const scroller = ref<HTMLElement | null>(null)
 const activeDiff = ref<{ messageId: string; diff: TurnDiff } | null>(null)
 const diffLoading = ref(false)
 const revertingMessageId = ref('')
+const revertDialog = ref<{ messageId: string; text: string } | null>(null)
+const revertDraft = ref('')
 const copiedId = ref('')
 const inboxBusy = ref<Record<string, string>>({})
 const inboxDone = ref<Record<string, string>>({})
@@ -646,14 +649,56 @@ async function fork() {
   }
 }
 
-async function revertTo(messageId: string) {
+function revertTo(messageId: string) {
   const id = sessionId.value
-  if (!id || status.value !== 'idle' || revertingMessageId.value) return
-  if (!window.confirm('撤销此消息及其后的对话，并取消所有待执行消息？')) return
-  revertingMessageId.value = messageId
+  if (!id || revertingMessageId.value) return
+  const msg = messages.value.find((m) => m.id === messageId)
+  const text = msg ? messageText(msg) : ''
+  revertDraft.value = text
+  revertDialog.value = { messageId, text }
+}
+
+function closeRevertDialog() {
+  if (revertingMessageId.value) return
+  revertDialog.value = null
+  revertDraft.value = ''
+}
+
+async function waitForIdle(id: string, timeoutMs = 10000): Promise<boolean> {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    const s = v2.runtimes[id]?.status?.type ?? status.value
+    if (s === 'idle') return true
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  return (v2.runtimes[id]?.status?.type ?? status.value) === 'idle'
+}
+
+async function confirmRevertAndSend() {
+  const id = sessionId.value
+  const dialog = revertDialog.value
+  const text = revertDraft.value.trim()
+  if (!id || !dialog || revertingMessageId.value) return
+  if (!text) {
+    error.value = '请输入任务信息'
+    return
+  }
+  revertingMessageId.value = dialog.messageId
+  error.value = ''
   try {
-    await commitRevert(id, messageId)
+    const s = v2.runtimes[id]?.status?.type ?? status.value
+    if (s === 'busy' || s === 'retry') {
+      await interruptSession(id)
+      const idle = await waitForIdle(id)
+      if (!idle) throw new Error('当前任务停止超时，请稍后重试')
+    }
+    await commitRevert(id, dialog.messageId)
     await v2.hydrate(id)
+    revertDialog.value = null
+    revertDraft.value = ''
+    draft.value = text
+    await nextTick()
+    await send()
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -1364,8 +1409,8 @@ onBeforeUnmount(() => {
               </button>
               <button
                 class="v2-revert"
-                :disabled="status !== 'idle' || Boolean(revertingMessageId)"
-                :title="status === 'idle' ? '撤销到此消息' : '请先停止当前生成，再撤销'"
+                :disabled="Boolean(revertingMessageId)"
+                title="撤销到此消息并重新编辑"
                 @click="revertTo(message.id)"
               >撤销到此</button>
             </div>
@@ -1815,6 +1860,26 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </footer>
+
+    <div v-if="revertDialog" class="v2-revert-overlay" @click.self="closeRevertDialog()">
+      <div class="v2-revert-dialog" role="dialog" aria-modal="true" aria-label="撤销到此并重新发送">
+        <div class="v2-revert-title">撤销到此并重新发送</div>
+        <div class="v2-revert-hint">将撤销这条消息及其后的对话，可修改后重新发送。</div>
+        <textarea
+          v-model="revertDraft"
+          class="v2-revert-input"
+          rows="5"
+          placeholder="请输入任务信息"
+          :disabled="Boolean(revertingMessageId)"
+        ></textarea>
+        <div class="v2-revert-actions">
+          <button type="button" class="v2-revert-btn cancel" :disabled="Boolean(revertingMessageId)" @click="closeRevertDialog()">取消</button>
+          <button type="button" class="v2-revert-btn confirm" :disabled="Boolean(revertingMessageId) || !revertDraft.trim()" @click="confirmRevertAndSend()">
+            {{ revertingMessageId ? '处理中...' : '发送' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
