@@ -161,14 +161,23 @@ class CompactionCheckpoint:
         )
         if checkpoint is None:
             return DbView(None, messages)
-        start = 0
+        start = len(messages)
         if checkpoint.tail_start_id:
             for idx, msg in enumerate(messages):
                 if msg.id == checkpoint.tail_start_id:
                     start = idx
                     break
             else:
-                start = len(messages)
+                if checkpoint.tail_start_seq is not None:
+                    for idx, msg in enumerate(messages):
+                        if int(msg.seq or 0) >= checkpoint.tail_start_seq:
+                            start = idx
+                            break
+        elif checkpoint.tail_start_seq is not None:
+            for idx, msg in enumerate(messages):
+                if int(msg.seq or 0) >= checkpoint.tail_start_seq:
+                    start = idx
+                    break
         return DbView(checkpoint, messages[start:])
 
     @staticmethod

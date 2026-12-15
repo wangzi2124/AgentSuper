@@ -83,6 +83,38 @@ def test_missing_tail_does_not_replay_full_history(tmp_path):
     assert view.messages == []
 
 
+def test_none_tail_means_summary_only(tmp_path):
+    sid = _session(tmp_path)
+    _project(sid)
+    CompactionCheckpoint.record(
+        sid,
+        {"summary": "summary covers all prior messages", "reason": "auto"},
+    )
+
+    view = CompactionCheckpoint.rebuild_view(sid)
+
+    assert view.summary == "summary covers all prior messages"
+    assert view.messages == []
+
+
+def test_tail_sequence_recovers_when_tail_id_is_missing(tmp_path):
+    sid = _session(tmp_path)
+    _project(sid)
+    CompactionCheckpoint.record(
+        sid,
+        {
+            "summary": "summary",
+            "reason": "auto",
+            "tail_start_id": "missing",
+            "tail_start_seq": 3,
+        },
+    )
+
+    view = CompactionCheckpoint.rebuild_view(sid)
+
+    assert [message.id for message in view.messages] == ["tm1", "am2"]
+
+
 def test_baseline_hides_checkpoint_after_undo(tmp_path):
     sid = _session(tmp_path)
     _project(sid)

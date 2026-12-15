@@ -40,7 +40,7 @@ def test_fallback_summary_is_structured_and_keeps_precision():
     text = build_fallback_summary(
         [HumanMessage(content="目标：对比 /work/a.py 与端口 8080")]
     )
-    assert "## Goal" in text
+    assert "## Objective" in text
     assert "/work/a.py" in text
     assert "8080" in text
 

@@ -86,7 +86,21 @@ async def test_compress_messages_raises_when_precision_missing(monkeypatch):
     ]
 
     async def fake_summarize(msgs, existing_summary="", model=None, **kwargs):
-        return "no facts"
+        return """## Objective
+- No facts
+## Important Details
+- None
+## Work State
+### Completed
+- None
+### Active
+- None
+### Blocked
+- None
+## Next Move
+- None
+## Relevant Files
+- None"""
 
     monkeypatch.setattr("harness.compression.summarize_messages", fake_summarize)
     monkeypatch.setattr(
@@ -119,7 +133,23 @@ async def test_graph_compress_gate_true_uses_model_and_increments_count(monkeypa
         HumanMessage(content=f"msg {i} /work/app.py", id=f"m{i}")
         for i in range(8)
     ]
-    model = _FakeModel("graph summary")
+    model = _FakeModel(
+        """## Objective
+- graph summary
+## Important Details
+- /work/app.py
+## Work State
+### Completed
+- None
+### Active
+- None
+### Blocked
+- None
+## Next Move
+- None
+## Relevant Files
+- /work/app.py"""
+    )
 
     out = await compress_messages(
         messages,
@@ -131,7 +161,8 @@ async def test_graph_compress_gate_true_uses_model_and_increments_count(monkeypa
     )
 
     assert out.triggered is True
-    assert out.summary.startswith("graph summary")
+    assert out.summary.startswith("## Objective")
+    assert "graph summary" in out.summary
     assert "/work/app.py" in out.summary
     assert out.compress_count == 3
     assert out.recent == messages[-2:]

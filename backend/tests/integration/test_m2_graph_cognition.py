@@ -53,14 +53,32 @@ async def test_compress_node_uses_compactor():
         tier = "fake"
 
         async def ainvoke(self, messages, **kwargs):
-            return ChatResult(content="压缩后的结构化摘要")
+            return ChatResult(
+                content="""## Objective
+- compressed summary
+## Important Details
+- None
+## Work State
+### Completed
+- None
+### Active
+- None
+### Blocked
+- None
+## Next Move
+- None
+## Relevant Files
+- None"""
+            )
 
     node = make_compress_node(model=FakeModel())
     state = {"messages": [HumanMessage(content="很长的一段内容" * 300) for _ in range(6)]}
     payload = await node(state)
     assert payload["token_usage"]["compressed"] is True
-    assert payload["context_summary"] == "压缩后的结构化摘要"
-    assert "messages" not in payload  # v2：不物理删除历史，仅写水位
+    assert payload["context_summary"].startswith("## Objective")
+    recent = payload["messages"].value
+    assert len(recent) < len(state["messages"])
+    assert payload["context_tail_start_id"] == recent[0].id
 
 
 @pytest.mark.asyncio

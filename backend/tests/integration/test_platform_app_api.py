@@ -404,7 +404,21 @@ def test_delete_message_hides_single(client):
 
 def test_compact_collapses_history(client, monkeypatch):
     async def _summary(messages, existing_summary="", model=None, **kwargs):
-        return "## Goal\n- 测试压缩"
+        return """## Objective
+- test compaction
+## Important Details
+- None
+## Work State
+### Completed
+- None
+### Active
+- None
+### Blocked
+- None
+## Next Move
+- None
+## Relevant Files
+- None"""
 
     monkeypatch.setattr("harness.compression.summarize_messages", _summary)
     sid = _sid_after_turn(client)

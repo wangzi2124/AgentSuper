@@ -12,12 +12,17 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from langgraph.types import Overwrite
+
+from cognition.compressor import normalize_compression_summary
 from harness.compression import (
     CompactionPolicy,
     ContextCompactor,
     estimate_compacted_context,
     estimate_messages,
+    split_latest_user,
     tail_start_id,
+    tail_snapshot,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,6 +72,13 @@ def make_compress_node(
             if keep_recent is None
             else max(1, int(keep_recent))
         )
+        tail_turns = None
+        compression_messages = messages
+        preserved_suffix: list[Any] = []
+        if keep_recent is None:
+            tail_turns = max(0, int(getattr(current, "compaction_tail_turns", 2) or 0))
+            if tail_turns == 0:
+                compression_messages, preserved_suffix = split_latest_user(messages)
         tokens_before = estimate_messages(messages)
 
         if compressor is not None:
@@ -74,12 +86,14 @@ def make_compress_node(
             keep_tokens = int(state.get("keep_recent_tokens") or 0)
             try:
                 result = await compressor(
-                    messages, existing, active_model,
+                    compression_messages, existing, active_model,
                     threshold=threshold, keep_tokens=keep_tokens,
                 )
             except TypeError:
                 try:
-                    result = await compressor(messages, existing, active_model)
+                    result = await compressor(
+                        compression_messages, existing, active_model
+                    )
                 except Exception as e:  # noqa: BLE001
                     logger.warning("compressor failed, skip: %s", e)
                     return {"token_usage": {"compressed": False}, "context_compressed": True}
@@ -88,8 +102,14 @@ def make_compress_node(
                 return {"token_usage": {"compressed": False}, "context_compressed": True}
             if not result.get("triggered"):
                 return {"token_usage": {"compressed": False}, "context_compressed": True}
-            summary = result.get("summary") or existing
-            recent = result.get("recent") or messages
+            summary = normalize_compression_summary(
+                str(result.get("summary") or existing),
+                compression_messages,
+                existing,
+            )
+            result_recent = result.get("recent")
+            recent = list(compression_messages if result_recent is None else result_recent)
+            recent.extend(preserved_suffix)
             tail_id = tail_start_id(recent)
             return _compaction_payload(
                 summary=summary,
@@ -100,7 +120,7 @@ def make_compress_node(
                 model_label=_model_label(active_model),
             )
 
-        if len(messages) <= active_keep:
+        if keep_recent is not None and len(messages) <= active_keep:
             return {"token_usage": {"compressed": True}, "context_compressed": True}
 
         legacy_keep = keep_recent is not None
@@ -112,21 +132,24 @@ def make_compress_node(
             usable=threshold,
             keep_recent=active_keep,
             keep_tokens=keep_tokens,
+            tail_turns=tail_turns,
             legacy=legacy_keep,
             compress_count=int(state.get("compress_count", 0) or 0),
         )
         result = await ContextCompactor().compress(
-            messages,
+            compression_messages,
             existing_summary=existing,
             model=active_model,
             policy=policy,
         )
         if not getattr(result, "triggered", False):
             return {"token_usage": {"compressed": False}, "context_compressed": True}
+        recent = list(result.recent)
+        recent.extend(preserved_suffix)
         return _compaction_payload(
             summary=result.summary,
-            recent=result.recent,
-            tail_id=result.tail_start_id,
+            recent=recent,
+            tail_id=tail_start_id(recent),
             reason="auto",
             tokens_before=tokens_before,
             model_label=_model_label(active_model),
@@ -147,21 +170,25 @@ def _compaction_payload(
     compress_count: int | None = None,
 ) -> dict[str, Any]:
     after = estimate_compacted_context(summary, recent)
+    watermark = tail_snapshot(recent)
+    resolved_tail_id = tail_id or watermark.get("tail_start_id")
     payload: dict[str, Any] = {
+        "messages": Overwrite(list(recent)),
         "context_summary": summary,
+        "context_tail_start_id": resolved_tail_id,
         "token_usage": {"compressed": True},
         "context_compressed": True,
         "compaction_event": {
             "summary": summary,
             "reason": reason,
-            "tail_start_id": tail_id,
+            "tail_start_id": resolved_tail_id,
             "tokens_before": int(tokens_before),
             "tokens_after": after,
             "model": model_label,
         },
     }
-    if tail_id:
-        payload["context_tail_start_id"] = tail_id
+    if "tail_start_seq" in watermark:
+        payload["compaction_event"]["tail_start_seq"] = watermark["tail_start_seq"]
     if compress_count is not None:
         payload["compress_count"] = compress_count
     return payload

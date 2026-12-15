@@ -1,6 +1,6 @@
 """压缩原语（阈值/tail/摘要编排在 ``harness/compression.py``）。
 
-- 8 段式结构化摘要模板（prompts/nodes/compress.md，对齐 opencode）。
+- 结构化 Markdown 摘要模板（prompts/nodes/compress.md）。
 - 精确值提取与确定性回填；规则兜底摘要。
 - 消息序列化：工具输出截断、媒体只留 ``[图片]``，不把 base64 当文本。
 """
@@ -17,6 +17,16 @@ from prompts.loader import PromptLoader
 logger = logging.getLogger(__name__)
 
 TOOL_OUTPUT_MAX_CHARS = 2000
+COMPRESSION_SUMMARY_HEADINGS = (
+    "## Objective",
+    "## Important Details",
+    "## Work State",
+    "### Completed",
+    "### Active",
+    "### Blocked",
+    "## Next Move",
+    "## Relevant Files",
+)
 
 _ROLE_LABELS = {
     "human": "User",
@@ -112,7 +122,7 @@ def serialize_messages(messages: Sequence[Any], *, strip_media: bool = True) -> 
 
 
 def build_compress_prompt(existing_summary: str, serialized: str) -> str:
-    """用 8 段式模板渲染压缩提示词。"""
+    """用 canonical Markdown 模板渲染压缩提示词。"""
     body = f"<previous-summary>\n{existing_summary or '（无）'}\n</previous-summary>\n\n{serialized}"
     return PromptLoader().load("nodes/compress.md", content=body)
 
@@ -151,7 +161,7 @@ def extract_precision_values(text: str) -> list[str]:
 def enforce_precision(summary: str, older_messages: Sequence[Any]) -> str:
     """压缩后精确值回填（§1.5，零 LLM 成本、确定性保证）。
 
-    从被压缩原文提取精确值，凡摘要里缺失的追加到 `[精确值补充]` 段。
+    从被压缩原文提取精确值，凡摘要里缺失的补入 Important Details。
     """
     original = normalize_precision_text(serialize_messages(older_messages))
     critical = extract_precision_values(original)
@@ -159,8 +169,52 @@ def enforce_precision(summary: str, older_messages: Sequence[Any]) -> str:
     missing = [t for t in critical if t and t not in normalized_summary]
     if not missing:
         return summary
-    backfill = "\n".join(f"- {t}" for t in missing[:_PRECISION_BACKFILL_MAX])
+    backfill = "\n".join(f"- 精确值：{t}" for t in missing[:_PRECISION_BACKFILL_MAX])
+    lines = summary.splitlines()
+    if not compression_summary_errors(summary):
+        details_index = lines.index("## Important Details")
+        insert_index = next(
+            (
+                index
+                for index in range(details_index + 1, len(lines))
+                if lines[index].startswith("## ")
+            ),
+            len(lines),
+        )
+        lines[insert_index:insert_index] = backfill.splitlines()
+        return "\n".join(lines)
     return f"{summary}\n\n[精确值补充]\n{backfill}"
+
+
+def compression_summary_errors(summary: str) -> list[str]:
+    """Validate the required Markdown headings, order, and non-empty sections."""
+    text = str(summary or "")
+    if "```" in text:
+        return ["code fences are not allowed"]
+
+    lines = text.splitlines()
+    heading_lines = [
+        (index, line.strip())
+        for index, line in enumerate(lines)
+        if re.match(r"^#{1,6}\s+", line.strip())
+    ]
+    headings = [heading for _, heading in heading_lines]
+    errors: list[str] = []
+    if tuple(headings) != COMPRESSION_SUMMARY_HEADINGS:
+        errors.append("required headings are missing, duplicated, unexpected, or out of order")
+        return errors
+
+    for position, (line_index, heading) in enumerate(heading_lines):
+        if heading == "## Work State":
+            continue
+        next_heading_index = (
+            heading_lines[position + 1][0]
+            if position + 1 < len(heading_lines)
+            else len(lines)
+        )
+        if not any(line.strip() for line in lines[line_index + 1 : next_heading_index]):
+            errors.append(f"{heading} has no content")
+    return errors
 
 _FALLBACK_SNIPPET_CHARS = 240
 _FALLBACK_MAX_PRECISION = 20
@@ -176,38 +230,64 @@ def build_fallback_summary(
 ) -> str:
     """确定性抽取式摘要：LLM 门禁不过/调用失败时兜底，避免“丢历史还无摘要”。"""
     msgs = list(messages or [])
-    users = [m for m in msgs if _msg_role(m) in ("user", "human")]
-    assistants = [m for m in msgs if _msg_role(m) in ("assistant", "ai")]
+    users = [m for m in msgs if _msg_role(m) == "User"]
+    assistants = [m for m in msgs if _msg_role(m) == "Assistant"]
 
     goal = _snippet(_msg_text(users[0])) if users else "无"
     done = [f"- {_snippet(_msg_text(m))}" for m in assistants[-3:] if _msg_text(m).strip()]
     facts = extract_precision_values(serialize_messages(msgs))[:_FALLBACK_MAX_PRECISION]
-    critical = [f"- {fact}" for fact in facts]
+    details = []
+    if existing_summary.strip():
+        details.extend(["- 已有摘要（原文保留）："])
+        details.extend(
+            f"  > {line}" if line else "  >"
+            for line in existing_summary.strip().splitlines()
+        )
+    details.extend(f"- 精确值：{fact}" for fact in facts)
+    if not details:
+        details.append("- 无")
     files = [f"- {fact}" for fact in facts if "/" in fact or "\\" in fact][:10]
     next_step = _snippet(_msg_text(users[-1])) if users else "无"
 
     sections = [
-        "## Goal",
+        "## Objective",
         f"- {goal}",
-        "## Constraints & Preferences",
-        "- 无",
-        "## Progress",
-        "### Done",
+        "## Important Details",
+        *details,
+        "## Work State",
+        "### Completed",
         "\n".join(done) or "- 无",
-        "### In Progress",
+        "### Active",
         f"- {_snippet(_msg_text(users[-1])) if len(users) > 1 else '无'}",
         "### Blocked",
-        "- 无",
-        "## Key Decisions",
-        "- 无（规则兜底摘要无法可靠提取决策，请以 Critical Context 为准）",
-        "## Next Steps",
+        "- 未能从规则摘要中可靠识别",
+        "## Next Move",
         f"- {next_step}",
-        "## Critical Context",
-        "\n".join(critical) or "- 无",
         "## Relevant Files",
         "\n".join(files) or "- 无",
     ]
     fallback = "\n".join(sections)
-    if existing_summary.strip():
-        return f"{existing_summary.strip()}\n\n{fallback}"
     return fallback
+
+
+def normalize_compression_summary(
+    summary: str,
+    older_messages: Sequence[Any],
+    existing_summary: str = "",
+) -> str:
+    """Enforce the prompt template, falling back deterministically if malformed."""
+    errors = compression_summary_errors(summary)
+    if errors:
+        logger.warning(
+            "compression summary format invalid (%s); using deterministic fallback",
+            "; ".join(errors),
+        )
+        summary = build_fallback_summary(older_messages, existing_summary)
+    errors = compression_summary_errors(summary)
+    if errors:
+        raise ValueError("deterministic compression summary is invalid: " + "; ".join(errors))
+    summary = enforce_precision(summary, older_messages)
+    errors = compression_summary_errors(summary)
+    if errors:
+        raise ValueError("compression summary became invalid: " + "; ".join(errors))
+    return summary

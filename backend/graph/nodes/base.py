@@ -1169,6 +1169,9 @@ async def run_tool_loop(
                     CompactionPolicy,
                     ContextCompactor,
                     estimate_messages,
+                    split_latest_user,
+                    tail_start_id,
+                    tail_snapshot,
                 )
 
                 tokens_before = estimate_messages(convo)
@@ -1177,8 +1180,12 @@ async def run_tool_loop(
                     if context_usable_tokens > 0
                     else MAX_PRESERVE_TOKENS
                 )
+                compression_messages = convo
+                preserved_suffix: list[dict[str, Any]] = []
+                if int(getattr(current, "compaction_tail_turns", 2) or 0) <= 0:
+                    compression_messages, preserved_suffix = split_latest_user(convo)
                 result_c = await ContextCompactor().compress(
-                    convo,
+                    compression_messages,
                     model=model,
                     policy=CompactionPolicy(
                         reason="overflow",
@@ -1188,8 +1195,9 @@ async def run_tool_loop(
                     ),
                 )
                 if result_c.triggered:
+                    recent = [*result_c.recent, *preserved_suffix]
                     convo = _merge_history_summary(
-                        convo, result_c.summary, result_c.recent
+                        convo, result_c.summary, recent
                     )
                     try:
                         name = model.model_name() if hasattr(model, "model_name") else ""
@@ -1199,11 +1207,12 @@ async def run_tool_loop(
                     event = {
                         "summary": result_c.summary,
                         "reason": "overflow",
-                        "tail_start_id": result_c.tail_start_id,
+                        "tail_start_id": tail_start_id(recent),
                         "tokens_before": int(tokens_before),
                         "tokens_after": estimate_messages(convo),
                         "model": model_label,
                     }
+                    event.update(tail_snapshot(recent))
                     if on_compaction is not None:
                         await on_compaction(event)
             except Exception:  # noqa: BLE001 - 摘要失败继续降级

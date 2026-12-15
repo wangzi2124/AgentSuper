@@ -299,6 +299,15 @@ def turn_ranges(messages: Sequence[Any]) -> list[tuple[int, int]]:
     return list(zip(starts, ends))
 
 
+def split_latest_user(messages: Sequence[Any]) -> tuple[list[Any], list[Any]]:
+    """Separate the active user turn so zero-tail compaction never summarizes it."""
+    items = list(messages)
+    for index in range(len(items) - 1, -1, -1):
+        if _role(items[index]) == "user":
+            return items[:index], items[index:]
+    return items, []
+
+
 def select_tail_messages(
     messages: Sequence[Any],
     keep_tokens: int,
@@ -445,8 +454,8 @@ async def compress_messages(
     """
     from cognition.compressor import (
         build_fallback_summary,
-        enforce_precision,
         extract_precision_values,
+        normalize_compression_summary,
         normalize_precision_text,
         serialize_messages,
     )
@@ -499,7 +508,7 @@ async def compress_messages(
     if not str(summary or "").strip():
         summary = build_fallback_summary(older, existing_summary)
 
-    summary = enforce_precision(summary, older)
+    summary = normalize_compression_summary(summary, older, existing_summary)
     preserved = normalize_precision_text(
         f"{summary}\n{serialize_messages(recent, strip_media=True)}"
     )
@@ -544,6 +553,7 @@ class CompactionPolicy:
         usable: int,
         keep_recent: int,
         keep_tokens: int = 0,
+        tail_turns: int | None = None,
         legacy: bool = False,
         compress_count: int = 0,
         segment_tokens: int = 0,
@@ -562,6 +572,7 @@ class CompactionPolicy:
             reason="auto",
             threshold=0,
             keep_tokens=resolved_keep,
+            tail_turns=tail_turns,
             min_gain_tokens=0 if legacy else _min_gain_default(usable),
             keep_recent=keep_recent,
             compress_count=compress_count,
@@ -650,6 +661,7 @@ __all__ = [
     "estimate_messages",
     "select_tail_messages",
     "summarize_messages",
+    "split_latest_user",
     "tail_snapshot",
     "tail_start_id",
     "turn_ranges",
