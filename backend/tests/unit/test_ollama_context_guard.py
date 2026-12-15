@@ -116,7 +116,7 @@ def test_tool_schemas_count_toward_mandatory_prefix_and_auto_expand(monkeypatch)
     assert fit.window == 8192
     assert fit.num_ctx == 8192
     assert fit.prompt_budget >= context_guard._mandatory_tokens(
-        [_msg("system", "s"), _msg("user", "hi")], tools, 1.0
+        [_msg("system", "s"), _msg("user", "hi")], tools, 1.0, "ollama_chat/x"
     )
 
 

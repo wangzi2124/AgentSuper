@@ -37,6 +37,7 @@ psutil>=6.0
 # 分词 / token 计数（不可用时自动回退启发式估算，不阻塞启动）
 tiktoken
 tokenizers
+jinja2
 
 # 语音输入 ASR（faster-whisper = CTranslate2 int8，CPU 上比 openai-whisper 快一个数量级）
 # av 必须锁 <19：PyAV 19 移除了 av.open(..., metadata_errors=...)，而 faster-whisper 1.2.1 仍传该参数（会 TypeError）
