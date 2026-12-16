@@ -124,7 +124,9 @@ def _model_ref(value: Any) -> dict[str, Any] | None:
 
 
 def _status_v2(value: str | None) -> str:
-    if value == "running":
+    # coordinator 写库用 "busy"（旧接口兼容 "running"）；两者都映射到契约 busy，
+    # 否则刷新/重连 hydrate 会把运行中的会话误判为 idle，丢失“执行中”状态。
+    if value in ("running", "busy"):
         return "busy"
     if value == "retry":
         return "retry"
@@ -208,10 +210,11 @@ def _file_attachment_v2(raw: Any) -> dict[str, Any] | None:
     uri = raw.get("uri") or raw.get("filename") or raw.get("name")
     if not uri:
         return None
+    name = str(raw.get("name") or raw.get("filename") or uri)
     return {
         "type": "file",
         "uri": str(uri),
-        "name": str(raw.get("name") or raw.get("filename") or uri),
+        "name": name,
         "mime": raw.get("mime") or raw.get("mime_type"),
         "data": raw.get("data"),
     }
@@ -239,6 +242,7 @@ def _inbox_item_v2(item: dict[str, Any]) -> dict[str, Any]:
                 "agents": payload.get("agents") or [],
                 "skills": payload.get("skills") or [],
                 "metadata": payload.get("metadata") or {},
+                "voice": payload.get("voice"),
             },
             "delivery": item.get("delivery", "steer"),
         }
@@ -306,15 +310,24 @@ def _part_v2(part: Any) -> dict[str, Any] | None:
 def _message_v2(raw: Any) -> dict[str, Any] | None:
     data = raw.data or {}
     if raw.type == "user":
+        files: list[dict[str, Any]] = []
+        for item in data.get("files") or []:
+            ref = _file_attachment_v2(item)
+            if ref is None:
+                continue
+            # 保留 legacy filename 别名，兼容既有前端/测试的历史读取。
+            if isinstance(item, dict):
+                ref["filename"] = str(item.get("filename") or ref["name"])
+            files.append(ref)
         return {
             "type": "user",
             "id": raw.id,
             "time_created": int(raw.time_created or 0),
             "text": str(data.get("content") or ""),
-            "files": data.get("files") or [],
-            "agents": [],
-            "skills": [],
-            "metadata": {},
+            "files": files,
+            "agents": data.get("agents") or [],
+            "skills": data.get("skills") or [],
+            "metadata": data.get("metadata") or {},
             "voice": data.get("voice"),
         }
     if raw.type == "assistant":

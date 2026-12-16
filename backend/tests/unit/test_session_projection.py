@@ -148,6 +148,83 @@ def test_project_user_message_survives_without_checkpoint(tmp_path):
     assert rows[0].data["files"] == [{"name": "a.png"}]
 
 
+def test_project_assistant_message_incremental_and_idempotent(tmp_path):
+    sid = _session(tmp_path)
+    projector.project_user_message(sid, "um_live", "hello")
+
+    projector.project_assistant_message(
+        sid,
+        "um_live_assistant",
+        text="partial",
+        tools=[
+            {
+                "id": "tool_1",
+                "name": "read_file",
+                "state": "running",
+                "args": {"path": "a.txt"},
+                "arguments": '{"path": "a.txt"}',
+            }
+        ],
+    )
+    rows = repository.list_conversation_messages(sid)
+    assert [(r.id, r.type) for r in rows] == [
+        ("um_live", "user"),
+        ("um_live_assistant", "assistant"),
+    ]
+
+    projector.project_assistant_message(
+        sid,
+        "um_live_assistant",
+        text="final answer",
+        tools=[
+            {
+                "id": "tool_1",
+                "name": "read_file",
+                "state": "completed",
+                "args": {"path": "a.txt"},
+                "arguments": '{"path": "a.txt"}',
+                "output": "ORION-42",
+            }
+        ],
+    )
+    rows = repository.list_conversation_messages(sid)
+    assert [r.id for r in rows] == ["um_live", "um_live_assistant"]
+    parts = repository.list_parts("um_live_assistant")
+    assert [p.type for p in parts] == ["text", "tool"]
+    assert parts[0].data["text"] == "final answer"
+    assert parts[1].data["state"] == "completed"
+    assert parts[1].data["output"] == "ORION-42"
+
+    # 终态 checkpoint 投影复用同一 message id / text part id，不产生重复。
+    projector.project_checkpoint_messages(
+        sid,
+        [AIMessage(content="final answer", id="um_live_assistant")],
+    )
+    parts_after = repository.list_parts("um_live_assistant")
+    assert [p.type for p in parts_after] == ["text", "tool"]
+    assert parts_after[0].data["text"] == "final answer"
+
+
+def test_project_user_message_keeps_extras(tmp_path):
+    sid = _session(tmp_path)
+    projector.project_user_message(
+        sid,
+        "um_extra",
+        "hi",
+        [{"filename": "a.txt", "mime_type": "text/plain", "data": "eA=="}],
+        {"id": "v1", "url": "/api/voice/a.webm"},
+        agents=[{"type": "agent", "id": "explore"}],
+        skills=[{"type": "skill", "id": "s1"}],
+        metadata={"source": "test"},
+    )
+    row = repository.get_message(sid, "um_extra")
+    assert row is not None
+    assert row.data["agents"] == [{"type": "agent", "id": "explore"}]
+    assert row.data["skills"] == [{"type": "skill", "id": "s1"}]
+    assert row.data["metadata"] == {"source": "test"}
+    assert row.data["voice"]["id"] == "v1"
+
+
 @pytest.mark.asyncio
 async def test_session_messages_reads_db_and_shows_compaction_card(tmp_path):
     sid = _session(tmp_path)

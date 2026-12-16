@@ -110,6 +110,7 @@ const slashActive = ref(0)
 const slashSearch = ref('')
 const slashListRef = ref<HTMLElement | null>(null)
 const slashSearchRef = ref<HTMLInputElement | null>(null)
+let pendingPromptRetry: { key: string; id: string } | null = null
 
 const sessionId = computed(() => String(route.params.id || ''))
 const runtime = computed(() => (sessionId.value ? v2.getRuntime(sessionId.value) : undefined))
@@ -118,6 +119,7 @@ const inbox = computed(() => runtime.value?.inbox ?? [])
 const permissions = computed(() => runtime.value?.permissions ?? [])
 const forms = computed(() => runtime.value?.forms.filter((form) => form.state === 'pending') ?? [])
 const status = computed(() => runtime.value?.status?.type ?? 'idle')
+const connectionStatus = computed(() => v2.connectionStatus)
 const executionError = computed(() => runtime.value?.error?.message || '')
 const localErrorTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 watch(error, (value) => {
@@ -525,13 +527,29 @@ async function send() {
     }
     const files = pendingFiles.value.slice()
     const voice = pendingVoice.value
+    const messageText = text || voice?.text || '请查看附件'
+    // Prompt admission 幂等：同一份内容在网络失败后重发复用 client id，
+    // 避免“后端已入队但响应丢失”时重复投递。
+    const promptKey = JSON.stringify([
+      messageText,
+      files.map(file => [file.uri, file.name, file.mime, (file.data || '').length]),
+      voice?.id || '',
+    ])
+    if (!pendingPromptRetry || pendingPromptRetry.key !== promptKey) {
+      pendingPromptRetry = {
+        key: promptKey,
+        id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+      }
+    }
     await v2.send(id, {
-      text: text || voice?.text || '请查看附件',
+      id: pendingPromptRetry.id,
+      text: messageText,
       model,
       files,
       voice,
       resume: true,
     })
+    pendingPromptRetry = null
     draft.value = ''
     pendingFiles.value = []
     pendingVoice.value = null
@@ -1350,6 +1368,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="v2-chat">
     <p v-if="error || executionError" class="v2-error">{{ error || executionError }}</p>
+    <p v-if="connectionStatus === 'reconnecting'" class="v2-conn-banner" role="status">
+      连接中断，正在重试…（后台任务继续执行，恢复后自动同步）
+    </p>
 
     <div class="v2-timeline">
     <div v-if="runtime?.hasOlderMessages" class="v2-load-older">

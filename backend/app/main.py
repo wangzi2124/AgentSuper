@@ -325,6 +325,12 @@ def create_app(
             app.state, "plugin_loader", None
         )
         app.state.platform = build_context(**options, checkpointer=checkpointer)
+        # 启动对账（opencode 语义）：busy/retry 会话明确收尾为 interrupted，
+        # durable pending inbox 重新唤醒；重启后不悬挂、不丢排队任务。
+        try:
+            await app.state.platform.v2_coordinator.recover_on_startup()
+        except Exception as exc:  # noqa: BLE001 - 对账失败不阻塞启动
+            logger.warning("v2 startup recovery failed: %s", exc)
         # MCP servers (G-04): connect configured stdio/http servers and register
         # their tools. No config = no-op; failures are surfaced on /api/v2/mcp.
         try:

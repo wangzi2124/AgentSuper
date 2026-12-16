@@ -328,6 +328,7 @@ class InboxUserPayload(StrictModel):
     agents: list[AgentAttachment] = Field(default_factory=list)
     skills: list[SkillAttachment] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    voice: VoiceAttachment | None = None
 
 
 class InboxCompactionPayload(StrictModel):

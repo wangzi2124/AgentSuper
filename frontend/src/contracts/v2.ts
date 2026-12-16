@@ -293,6 +293,7 @@ export interface InboxUserPayload {
   agents?: AgentAttachment[]
   skills?: SkillAttachment[]
   metadata?: Record<string, unknown>
+  voice?: VoiceAttachment | null
 }
 
 export interface InboxCompactionPayload {

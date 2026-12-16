@@ -1338,6 +1338,9 @@ class PlatformContext:
         use_vector_db: bool = False,
         message_id: str | None = None,
         voice: dict[str, Any] | None = None,
+        agents: list[Any] | None = None,
+        skills: list[Any] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         with bind_workspace_settings(self.session_workspace(session_id)):
             async for item in self._stream_turn_events_impl(
@@ -1348,6 +1351,9 @@ class PlatformContext:
                 use_vector_db=use_vector_db,
                 message_id=message_id,
                 voice=voice,
+                agents=agents,
+                skills=skills,
+                metadata=metadata,
             ):
                 yield item
 
@@ -1361,6 +1367,9 @@ class PlatformContext:
         use_vector_db: bool = False,
         message_id: str | None = None,
         voice: dict[str, Any] | None = None,
+        agents: list[Any] | None = None,
+        skills: list[Any] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Run one turn and yield graph-level events (text delta/tool start/end).
 
@@ -1394,7 +1403,16 @@ class PlatformContext:
         user_msg_id = message_id or f"um_{uuid.uuid4().hex[:12]}"
         if history is not None:
             history = [m for m in history if getattr(m, "id", None) != user_msg_id]
-        project_user_message(session_id, user_msg_id, question, files, voice)
+        project_user_message(
+            session_id,
+            user_msg_id,
+            question,
+            files,
+            voice,
+            agents=agents,
+            skills=skills,
+            metadata=metadata,
+        )
         selected_agent = command_override.get("agent") or self.session_agent(session_id)
         effective_use_vector_db = bool(use_vector_db) or str(selected_agent or "").strip().lower() == "rag"
         state = initial_state(

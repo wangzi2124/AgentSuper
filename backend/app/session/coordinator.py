@@ -7,6 +7,7 @@ Phase 2 先复用 PlatformContext.run（TurnHarness + LangGraph），事件总�
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import traceback
@@ -89,6 +90,74 @@ class ExecutionCoordinator:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+
+    async def recover_on_startup(self) -> None:
+        """启动对账（opencode 语义）：未完成执行给出明确 outcome，durable inbox 继续。
+
+        - busy/retry 会话（进程重启前未收尾）：置 idle / outcome=interrupted，
+          发出 durable interrupted 事件并清理待处理表单，避免永久悬挂；
+        - 仍有 pending 输入的会话：重新唤醒 coordinator，排队任务不丢。
+        """
+        from . import repository as repo
+        from app.events.emitter import emit_event
+
+        try:
+            stale = await asyncio.to_thread(repo.list_non_idle_sessions)
+        except Exception:  # noqa: BLE001 - 启动对账失败不阻塞服务
+            logger.warning("v2 recover: list_non_idle_sessions failed", exc_info=True)
+            stale = []
+        for info in stale:
+            sid = info.id
+            try:
+                await asyncio.to_thread(
+                    repo.set_session_status, sid, "idle", outcome="interrupted"
+                )
+                sessions = getattr(self.ctx, "sessions", None)
+                if sessions is not None:
+                    try:
+                        sessions.get(sid)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        sessions.update(sid, status="idle")
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    from app.session.form_cleanup import cancel_pending_forms
+
+                    await cancel_pending_forms(self.ctx, sid)
+                except Exception:  # noqa: BLE001
+                    pass
+                await emit_event(
+                    self.ctx,
+                    "session.execution.interrupted",
+                    {"session_id": sid, "reason": "shutdown"},
+                    session_id=sid,
+                )
+                await emit_event(
+                    self.ctx,
+                    "session.idle",
+                    {"session_id": sid, "outcome": "interrupted"},
+                    session_id=sid,
+                )
+                await emit_event(
+                    self.ctx,
+                    "session.status",
+                    {"session_id": sid, "status": {"type": "idle"}},
+                    session_id=sid,
+                )
+            except Exception:  # noqa: BLE001 - 单会话对账失败不影响其它会话
+                logger.warning("v2 recover: session %s failed", sid, exc_info=True)
+        try:
+            pending = await asyncio.to_thread(repo.list_pending_session_ids)
+        except Exception:  # noqa: BLE001
+            logger.warning("v2 recover: list_pending_session_ids failed", exc_info=True)
+            pending = []
+        for sid in pending:
+            try:
+                await self.wake(sid)
+            except Exception:  # noqa: BLE001
+                logger.warning("v2 recover: wake %s failed", sid, exc_info=True)
 
     async def _drain(self, session_id: str) -> None:
         from . import repository as repo
@@ -252,13 +321,53 @@ class ExecutionCoordinator:
             {"session_id": session_id, "status": {"type": "busy"}},
             session_id=session_id,
         )
+        payload = item.get("prompt") or {}
+        if item.get("type") != "compaction":
+            # 投递即落库 user 消息：deps.stream_turn_events 里还会用处理后的
+            # question 幂等更新同一条；这里先落库关闭“delivered 后、投影前”
+            # 刷新/断连导致用户消息丢失的窗口。
+            from .projector import project_user_message
+
+            message_id = str(item.get("id") or "")
+            if message_id:
+                raw_files = payload.get("files")
+                raw_voice = (
+                    payload.get("voice")
+                    if isinstance(payload.get("voice"), dict)
+                    else None
+                )
+                try:
+                    await asyncio.to_thread(
+                        project_user_message,
+                        session_id,
+                        message_id,
+                        str(payload.get("message") or payload.get("text") or ""),
+                        raw_files if isinstance(raw_files, list) else None,
+                        raw_voice,
+                        agents=(
+                            payload.get("agents")
+                            if isinstance(payload.get("agents"), list)
+                            else None
+                        ),
+                        skills=(
+                            payload.get("skills")
+                            if isinstance(payload.get("skills"), list)
+                            else None
+                        ),
+                        metadata=(
+                            payload.get("metadata")
+                            if isinstance(payload.get("metadata"), dict)
+                            else None
+                        ),
+                    )
+                except Exception:  # noqa: BLE001 - 落库失败不阻断执行
+                    logger.debug("user message early projection failed", exc_info=True)
         await emit_event(
             self.ctx,
             "session.inbox.delivered",
             {"session_id": session_id, "inbox_id": item["id"]},
             session_id=session_id,
         )
-        payload = item.get("prompt") or {}
         selected_model = payload.get("model")
         target_model = (
             str(selected_model.get("id") or "")
@@ -315,7 +424,34 @@ class ExecutionCoordinator:
             user_id = sess.user_id or "anonymous"
         assistant_id = f"{item.get('id') or 'assistant'}_assistant"
         from app.snapshot.vfs import snapshot_begin, snapshot_end
+        from .projector import project_assistant_message
 
+        assistant_tools: dict[str, dict[str, Any]] = {}
+        snapshot_text = ""
+        last_persist = 0.0
+
+        async def _persist_assistant(
+            text_value: str | None = None, *, force: bool = False
+        ) -> None:
+            nonlocal snapshot_text, last_persist
+            if text_value is not None:
+                snapshot_text = text_value
+            now = time.monotonic()
+            if not force and (now - last_persist) < 0.25:
+                return
+            last_persist = now
+            try:
+                await asyncio.to_thread(
+                    project_assistant_message,
+                    session_id,
+                    assistant_id,
+                    text=snapshot_text,
+                    tools=list(assistant_tools.values()),
+                )
+            except Exception:  # noqa: BLE001 - 投影失败不阻断回合
+                logger.debug("assistant snapshot persist failed", exc_info=True)
+
+        assistant_initialized = False
         snap_begin = snapshot_begin(self.ctx.vfs)
         await emit_event(
             self.ctx,
@@ -343,7 +479,15 @@ class ExecutionCoordinator:
             files=files if isinstance(files, list) else None,
             message_id=str(item.get("id") or ""),
             voice=payload.get("voice") if isinstance(payload.get("voice"), dict) else None,
+            agents=payload.get("agents") if isinstance(payload.get("agents"), list) else None,
+            skills=payload.get("skills") if isinstance(payload.get("skills"), list) else None,
+            metadata=payload.get("metadata") if isinstance(payload.get("metadata"), dict) else None,
         ):
+            if not assistant_initialized:
+                # stream_turn_events 已先把本轮 user 消息投影进 session.db；
+                # 此时再建 assistant 行，保证 seq 顺序是 user -> assistant。
+                assistant_initialized = True
+                await _persist_assistant(force=True)
             kind = legacy.get("type")
             if kind == "text_delta":
                 delta = str(legacy.get("delta") or "")
@@ -362,6 +506,7 @@ class ExecutionCoordinator:
                         session_id=session_id,
                     )
                 text_chunks.append(delta)
+                await _persist_assistant("".join(text_chunks))
                 await emit_event(
                     self.ctx,
                     "session.text.delta",
@@ -388,6 +533,29 @@ class ExecutionCoordinator:
                 tool_name = str(step.get("tool_name") or step.get("name") or "tool")
                 tool_id = str(step.get("step_id") or tool_name)
                 if step_type == "tool_start":
+                    raw_args = step.get("tool_args")
+                    args = raw_args if isinstance(raw_args, dict) else {}
+                    arguments = (
+                        raw_args
+                        if isinstance(raw_args, str)
+                        else json.dumps(args, ensure_ascii=False)
+                    )
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed = json.loads(raw_args)
+                            if isinstance(parsed, dict):
+                                args = parsed
+                        except Exception:  # noqa: BLE001
+                            pass
+                    assistant_tools[tool_id] = {
+                        "id": tool_id,
+                        "name": tool_name,
+                        "state": "running",
+                        "args": args,
+                        "arguments": str(arguments),
+                        "output": "",
+                    }
+                    await _persist_assistant(force=True)
                     await emit_event(
                         self.ctx,
                         "session.tool.called",
@@ -405,6 +573,24 @@ class ExecutionCoordinator:
                     status = str(step.get("status") or "completed").lower()
                     result = step.get("tool_result")
                     content = [{"type": "text", "text": str(result or "")}]
+                    entry = assistant_tools.setdefault(
+                        tool_id,
+                        {
+                            "id": tool_id,
+                            "name": tool_name,
+                            "state": "running",
+                            "args": {},
+                            "arguments": "",
+                            "output": "",
+                        },
+                    )
+                    entry["output"] = str(result or "")
+                    if status in ("failed", "error"):
+                        entry["state"] = "error"
+                        entry["error"] = str(result or "tool failed")
+                    else:
+                        entry["state"] = "completed"
+                    await _persist_assistant(force=True)
                     if status in ("failed", "error"):
                         await emit_event(
                             self.ctx,
@@ -440,6 +626,7 @@ class ExecutionCoordinator:
         _files_changed, descriptor = snapshot_end(self.ctx.vfs, snap_begin)
         self.ctx.save_snapshot(session_id, assistant_id, descriptor)
         final = _final_answer(final_state, text_chunks)
+        await _persist_assistant(final or "".join(text_chunks), force=True)
         if final and not text_started:
             # 短路径（寒暄/固定回复/非流式模型）没有 text_delta，直接补发开始+结束，
             # 否则前端在回合期间看不到任何 assistant 记录，只能等 hydration。
@@ -516,6 +703,7 @@ class ExecutionCoordinator:
                 {"configurable": {"thread_id": session_id}}, {"messages": [msg]}
             )
             await self.ctx.ensure_conversation(session_id)
+            await _persist_assistant(final, force=True)
         after_usage = (final_state or {}).get("token_usage") or {}
         from graph.usage import usage_delta
 

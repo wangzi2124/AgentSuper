@@ -401,6 +401,28 @@ describe('v2 session store inbox actions', () => {
     expect(store.getRuntime('s1')?.plan).toBeNull()
   })
 
+  it('hydrates the running assistant message after refresh for busy sessions', async () => {
+    vi.mocked(getSession).mockResolvedValue({ id: 's1', status: 'busy' } as never)
+    vi.mocked(listInbox).mockResolvedValue([] as never)
+    vi.mocked(listMessages).mockResolvedValue({
+      data: [
+        { id: 'u1', type: 'user', text: 'hello' },
+        {
+          id: 'a1',
+          type: 'assistant',
+          content: [{ type: 'text', text: 'partial answer', ordinal: 0 }],
+        },
+      ],
+    } as never)
+    const store = useV2SessionStore()
+    await store.hydrate('s1')
+    expect(store.getRuntime('s1')?.activeAssistantId).toBe('a1')
+
+    vi.mocked(getSession).mockResolvedValue({ id: 's1', status: 'idle' } as never)
+    await store.hydrate('s1')
+    expect(store.getRuntime('s1')?.activeAssistantId).toBeNull()
+  })
+
   it('hydrates only pending forms and can remove them locally', async () => {
     vi.mocked(listForms).mockResolvedValue([
       { id: 'old', session_id: 's1', title: 'old', fields: [], state: 'replied', response: {}, revision: 1 },

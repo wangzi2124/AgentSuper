@@ -20,7 +20,7 @@ import type {
   UserMessage,
   V2Event,
 } from '../contracts/v2'
-import { getV2EventStream } from './eventStream'
+import { getV2EventStream, type V2EventStreamStatus } from './eventStream'
 import {
   applyV2Event,
   applyV2Events,
@@ -58,6 +58,7 @@ function _livePlan(plan: PlanUpdatedData): LivePlan {
 export const useV2SessionStore = defineStore('v2Session', () => {
   const runtimes = ref<Record<string, V2SessionRuntime>>({})
   const activeSessionId = ref<string | null>(null)
+  const connectionStatus = ref<V2EventStreamStatus>('idle')
   const hydrating = new Set<string>()
   const buffers = new Map<string, V2Event[]>()
   const pendingDeltas = new Map<string, V2Event[]>()
@@ -66,6 +67,9 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   let started = false
   let unsubscribeEvent: (() => void) | null = null
   let unsubscribeConnected: (() => void) | null = null
+  let unsubscribeStatus: (() => void) | null = null
+  let onlineHandler: (() => void) | null = null
+  let visibilityHandler: (() => void) | null = null
 
   function ensureRuntime(sessionId: string): V2SessionRuntime {
     let runtime = runtimes.value[sessionId]
@@ -259,7 +263,18 @@ export const useV2SessionStore = defineStore('v2Session', () => {
       }
       base.error = previous?.error ?? null
       if (info.status === 'busy' || info.status === 'retry') {
-        base.activeAssistantId = previous?.activeAssistantId ?? null
+        // opencode 语义：messages 快照是真相。刷新/重连后，若没有内存中的
+        // activeAssistantId，就用最后一条 assistant 消息接续渲染进行中的回合。
+        const previousActive = previous?.activeAssistantId ?? null
+        const hasPreviousActive = previousActive
+          ? base.messages.some(message => message.id === previousActive)
+          : false
+        const lastAssistant = [...base.messages]
+          .reverse()
+          .find(message => message.type === 'assistant')
+        base.activeAssistantId = hasPreviousActive
+          ? previousActive
+          : (lastAssistant?.id ?? null)
         base.compaction = previous?.compaction ?? null
       }
       let next = applyV2Events(base, replayed)
@@ -330,6 +345,23 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     unsubscribeConnected = stream.onConnected(() => {
       void hydrateAllKnown()
     })
+    if (typeof stream.onStatus === 'function') {
+      unsubscribeStatus = stream.onStatus((status) => {
+        connectionStatus.value = status
+      })
+    }
+    if (typeof window !== 'undefined') {
+      onlineHandler = () => stream.reconnectNow?.()
+      visibilityHandler = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          stream.reconnectNow?.()
+        }
+      }
+      window.addEventListener('online', onlineHandler)
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', visibilityHandler)
+      }
+    }
     stream.start()
   }
 
@@ -338,8 +370,19 @@ export const useV2SessionStore = defineStore('v2Session', () => {
     started = false
     unsubscribeEvent?.()
     unsubscribeConnected?.()
+    unsubscribeStatus?.()
     unsubscribeEvent = null
     unsubscribeConnected = null
+    unsubscribeStatus = null
+    if (typeof window !== 'undefined') {
+      if (onlineHandler) window.removeEventListener('online', onlineHandler)
+      if (visibilityHandler && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', visibilityHandler)
+      }
+    }
+    onlineHandler = null
+    visibilityHandler = null
+    connectionStatus.value = 'idle'
     for (const timer of errorDismissTimers.values()) clearTimeout(timer)
     errorDismissTimers.clear()
     for (const timer of hydrateRetryTimers.values()) clearTimeout(timer)
@@ -414,6 +457,7 @@ export const useV2SessionStore = defineStore('v2Session', () => {
   return {
     runtimes,
     activeSessionId,
+    connectionStatus,
     ensureRuntime,
     getRuntime,
     clearError,

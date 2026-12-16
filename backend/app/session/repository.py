@@ -216,6 +216,30 @@ def list_sessions(
         conn.close()
 
 
+def list_non_idle_sessions() -> list[SessionInfo]:
+    """启动对账：找出处于 busy / retry 的会话（需要收尾为 interrupted）。"""
+    conn = _get_db()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM sessions WHERE status IN ('busy', 'retry')"
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def list_pending_session_ids() -> list[str]:
+    """启动恢复：仍有 durable pending 输入的会话（需要重新唤醒 coordinator）。"""
+    conn = _get_db()
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT session_id FROM session_inputs WHERE status = 'pending'"
+        ).fetchall()
+        return [str(r["session_id"]) for r in rows]
+    finally:
+        conn.close()
+
+
 def update_session(session_id: str, **fields: Any) -> SessionInfo:
     allowed = {"title", "archived", "agent", "model", "status", "cost", "directory",
                "tokens_input", "tokens_output", "tokens_cache_read", "tokens_cache_write",

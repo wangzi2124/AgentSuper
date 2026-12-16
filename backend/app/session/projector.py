@@ -123,6 +123,10 @@ def project_user_message(
     text: str,
     files: Optional[list[Any]] = None,
     voice: Optional[dict[str, Any]] = None,
+    *,
+    agents: Optional[list[Any]] = None,
+    skills: Optional[list[Any]] = None,
+    metadata: Optional[dict[str, Any]] = None,
 ) -> None:
     """在回合开始即落库当前 user 消息（进程中断也不丢用户输入）。"""
     try:
@@ -134,7 +138,80 @@ def project_user_message(
         data["files"] = [f for f in files if isinstance(f, dict)]
     if voice:
         data["voice"] = voice
+    if agents:
+        data["agents"] = [a for a in agents if isinstance(a, dict)]
+    if skills:
+        data["skills"] = [s for s in skills if isinstance(s, dict)]
+    if metadata:
+        data["metadata"] = metadata
     repository.upsert_message(session_id, message_id, "user", data)
+
+
+def assistant_text_part_id(session_id: str, message_id: str) -> str:
+    return f"{session_id}__{message_id}__text"
+
+
+def assistant_tool_part_id(session_id: str, message_id: str, tool_id: str) -> str:
+    return f"{session_id}__{message_id}__tool__{tool_id}"
+
+
+def project_assistant_message(
+    session_id: str,
+    message_id: str,
+    *,
+    text: str = "",
+    tools: Optional[list[dict[str, Any]]] = None,
+) -> None:
+    """回合进行中增量投影 assistant 消息与 parts（opencode 式 messages 快照）。
+
+    - 回合开始即建 assistant 行；文本按节流快照更新，工具调用/结果即时更新；
+    - 稳定 part id 与最终 checkpoint 投影一致（``{sid}__{mid}__text`` /
+      ``{sid}__{mid}__tool__{tool_call_id}``），终态投影幂等覆盖不产生重复；
+    - 进程崩溃/断连后 hydrate 能直接恢复已完成与进行中的内容。
+    """
+    try:
+        repository.require_session(session_id)
+    except Exception:  # noqa: BLE001 - 测试/临时 ctx 未落库
+        return
+    existing = repository.get_message(session_id, message_id)
+    if existing is None:
+        repository.upsert_message(session_id, message_id, "assistant", {"content": text})
+    else:
+        data = dict(existing.data or {})
+        data["content"] = text
+        repository.upsert_message(session_id, message_id, "assistant", data)
+    if text:
+        repository.upsert_part(
+            session_id,
+            message_id,
+            assistant_text_part_id(session_id, message_id),
+            "text",
+            {"text": text},
+            ordinal=0,
+        )
+    for index, tool in enumerate(tools or [], start=1):
+        tool_id = str(tool.get("id") or tool.get("tool_call_id") or "")
+        if not tool_id:
+            continue
+        state = str(tool.get("state") or "running")
+        payload: dict[str, Any] = {
+            "state": state,
+            "name": str(tool.get("name") or "tool"),
+            "args": tool.get("args") if isinstance(tool.get("args"), dict) else {},
+            "arguments": str(tool.get("arguments") or ""),
+            "tool_call_id": tool_id,
+            "output": str(tool.get("output") or ""),
+        }
+        if tool.get("error"):
+            payload["error"] = str(tool.get("error"))
+        repository.upsert_part(
+            session_id,
+            message_id,
+            assistant_tool_part_id(session_id, message_id, tool_id),
+            "tool",
+            payload,
+            ordinal=index,
+        )
 
 
 def project_checkpoint_messages(
@@ -300,7 +377,10 @@ def conversation_ids(session_id: str) -> list[str]:
 
 
 __all__ = [
+    "assistant_text_part_id",
+    "assistant_tool_part_id",
     "conversation_ids",
+    "project_assistant_message",
     "project_checkpoint_messages",
     "project_user_message",
     "rebuild_model_messages",

@@ -128,6 +128,73 @@ def test_v2_prompt_accepts_attachment_data(client) -> None:
     assert user["files"][0]["filename"] == "note.txt"
 
 
+def test_v2_user_message_restores_extras_and_normalized_files(client) -> None:
+    created = client.post("/api/v2/session", json={"title": "v2 user restore"})
+    session_id = created.json()["data"]["id"]
+    payload = base64.b64encode(b"hello attachment").decode()
+    admitted = client.post(
+        f"/api/v2/session/{session_id}/prompt",
+        json={
+            "id": "msg_user_restore",
+            "text": "带元数据的消息",
+            "resume": True,
+            "files": [
+                {
+                    "type": "file",
+                    "uri": "note.txt",
+                    "name": "note.txt",
+                    "mime": "text/plain",
+                    "data": payload,
+                }
+            ],
+            "agents": [{"type": "agent", "id": "explore"}],
+            "skills": [{"type": "skill", "id": "s1"}],
+            "metadata": {"source": "test"},
+        },
+    )
+    assert admitted.status_code == 200
+    _wait_idle(client, session_id)
+    messages = client.get(f"/api/v2/session/{session_id}/message").json()["data"]
+    user = messages[0]
+    assert user["text"].startswith("带元数据的消息")
+    assert "note.txt" in user["text"]
+    assert user["files"][0] == {
+        "type": "file",
+        "uri": "note.txt",
+        "name": "note.txt",
+        "filename": "note.txt",
+        "mime": "text/plain",
+        "data": payload,
+    }
+    assert user["agents"] == [{"type": "agent", "id": "explore"}]
+    assert user["skills"] == [{"type": "skill", "id": "s1"}]
+    assert user["metadata"] == {"source": "test"}
+
+
+def test_v2_inbox_payload_keeps_voice(client) -> None:
+    created = client.post("/api/v2/session", json={"title": "v2 inbox voice"})
+    session_id = created.json()["data"]["id"]
+    admitted = client.post(
+        f"/api/v2/session/{session_id}/prompt",
+        json={
+            "id": "msg_inbox_voice",
+            "text": "排队语音",
+            "resume": False,
+            "voice": {
+                "id": "voice_inbox",
+                "url": "/api/voice/audio/voice_inbox.webm",
+                "duration": 1.5,
+                "waveform": [0.2],
+                "text": "排队语音",
+            },
+        },
+    )
+    assert admitted.status_code == 200
+    inbox = client.get(f"/api/v2/session/{session_id}/inbox").json()["data"]
+    assert inbox[0]["item"]["payload"]["voice"]["id"] == "voice_inbox"
+    assert client.delete(f"/api/v2/session/{session_id}/inbox/msg_inbox_voice").status_code == 204
+
+
 def test_v2_prompt_keeps_voice_metadata(client) -> None:
     created = client.post("/api/v2/session", json={"title": "v2 voice"})
     session_id = created.json()["data"]["id"]

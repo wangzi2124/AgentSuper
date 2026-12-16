@@ -32,16 +32,21 @@ export function parseSseBuffer(buffer: string): { frames: ParsedFrame[]; rest: s
 
 type EventHandler = (event: V2Event) => void
 type ConnectedHandler = (event: V2Event) => void
+export type V2EventStreamStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting'
+type StatusHandler = (status: V2EventStreamStatus) => void
 
 const ENDPOINT = '/api/v2/event'
 
 class V2EventStream {
   private handlers = new Set<EventHandler>()
   private connectedHandlers = new Set<ConnectedHandler>()
+  private statusHandlers = new Set<StatusHandler>()
+  private status: V2EventStreamStatus = 'idle'
   private controller: AbortController | null = null
   private running = false
   private retryMs = 1000
   private sleepTimer: ReturnType<typeof setTimeout> | null = null
+  private sleepResolve: (() => void) | null = null
 
   subscribe(handler: EventHandler): () => void {
     this.handlers.add(handler)
@@ -53,9 +58,26 @@ class V2EventStream {
     return () => this.connectedHandlers.delete(handler)
   }
 
+  onStatus(handler: StatusHandler): () => void {
+    this.statusHandlers.add(handler)
+    handler(this.status)
+    return () => this.statusHandlers.delete(handler)
+  }
+
+  getStatus(): V2EventStreamStatus {
+    return this.status
+  }
+
+  private setStatus(status: V2EventStreamStatus): void {
+    if (this.status === status) return
+    this.status = status
+    for (const handler of this.statusHandlers) handler(status)
+  }
+
   start(): void {
     if (this.running) return
     this.running = true
+    this.setStatus('connecting')
     void this.loop()
   }
 
@@ -67,6 +89,20 @@ class V2EventStream {
       clearTimeout(this.sleepTimer)
       this.sleepTimer = null
     }
+    this.sleepResolve = null
+    this.setStatus('idle')
+  }
+
+  /** 网络恢复/页面可见时立即重连，不等待退避计时。 */
+  reconnectNow(): void {
+    if (!this.running) return
+    if (this.sleepTimer) {
+      clearTimeout(this.sleepTimer)
+      this.sleepTimer = null
+    }
+    const resolve = this.sleepResolve
+    this.sleepResolve = null
+    resolve?.()
   }
 
   get connected(): boolean {
@@ -97,6 +133,7 @@ class V2EventStream {
           throw new Error(`event stream failed: ${response.status}`)
         }
         this.retryMs = 1000
+        this.setStatus('connected')
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
@@ -123,6 +160,7 @@ class V2EventStream {
         controller.abort()
       }
       if (!this.running) break
+      this.setStatus('reconnecting')
       await this.sleep(this.retryMs)
       this.retryMs = Math.min(this.retryMs * 2, 30_000)
     }
@@ -130,8 +168,10 @@ class V2EventStream {
 
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
+      this.sleepResolve = resolve
       this.sleepTimer = setTimeout(() => {
         this.sleepTimer = null
+        this.sleepResolve = null
         resolve()
       }, ms)
     })
