@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { V2Event } from '../../../src/contracts/v2'
+import type { MessageV2, V2Event } from '../../../src/contracts/v2'
 import { parseSseBuffer } from '../../../src/v2/eventStream'
 import {
   applyV2Event,
@@ -9,6 +9,7 @@ import {
   emptyRuntime,
   findTimelineAnchorIndex,
   isPlanVisible,
+  isTimelineMessageVisible,
   timelineScrollTopForAnchor,
   type LivePlan,
 } from '../../../src/v2/runtime'
@@ -446,6 +447,23 @@ describe('v2 runtime reducer', () => {
       metadata: { warning_id: 'a1_action_warning' },
     }, 'evt_2'))
     expect(runtime.messages).toHaveLength(1)
+  })
+
+  it('keeps assistant text visible even when the message also carries tool parts', () => {
+    const tool = {
+      type: 'tool' as const,
+      id: 't1',
+      name: 'get_weather',
+      state: { status: 'completed' as const, input: {} },
+    }
+    const finalMessage = {
+      type: 'assistant',
+      id: 'a1',
+      time_created: 0,
+      content: [tool, { type: 'text', text: 'final answer' }],
+    } as MessageV2
+    expect(isTimelineMessageVisible(finalMessage, null)).toBe(true)
+    expect(isTimelineMessageVisible({ ...finalMessage, content: [tool] } as MessageV2, null)).toBe(false)
   })
 })
 

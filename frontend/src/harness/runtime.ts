@@ -39,8 +39,7 @@ export function isTimelineMessageVisible(
   if (message.type === 'compaction') return false
   if (message.type !== 'assistant') return true
   if (message.id === activeAssistantId) return true
-  return !message.content.some(part => part.type === 'tool')
-    && message.content.some(part => part.type === 'text' && part.text.trim().length > 0)
+  return message.content.some(part => part.type === 'text' && part.text.trim().length > 0)
 }
 
 export interface TimelineItemPosition {

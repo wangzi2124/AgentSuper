@@ -35,7 +35,6 @@ import type {
   PlanStep,
   ReasoningPart,
   TextPart,
-  ToolPart,
   VoiceAttachment,
 } from '../contracts/v2'
 import { uploadVoiceMessage, synthesize, speakNative, stopNative } from '../api/voice'
@@ -55,7 +54,6 @@ import {
   isTimelineMessageVisible,
   timelineScrollTopForAnchor,
 } from '../harness/runtime'
-import { diffLines, toolDisplayInfo } from '../harness/toolDisplay'
 import { useStickToBottom } from '../harness/useStickToBottom'
 import { buildSlashPickerItems, getSlashPickerToken } from '../utils/slashPicker'
 import type { SlashPickerItem } from '../utils/slashPicker'
@@ -954,55 +952,8 @@ function execReasoning(message: MessageV2): ReasoningPart[] {
   )
 }
 
-function toolParts(message: MessageV2): ToolPart[] {
-  return textParts(message).filter((part): part is ToolPart => part.type === 'tool')
-}
-
-function toolViews(message: MessageV2) {
-  return toolParts(message).map((part) => ({ part, display: toolDisplayInfo(part) }))
-}
-
-function toolStatusText(status: ToolPart['state']['status']): string {
-  if (status === 'streaming') return '输入中'
-  if (status === 'running') return '执行中'
-  if (status === 'error') return '失败'
-  return '完成'
-}
-
-function toolInputText(part: ToolPart): string {
-  const state = part.state
-  if (state.status === 'streaming') return state.input
-  if (typeof state.input === 'string') return state.input
-  try {
-    return JSON.stringify(state.input, null, 2)
-  } catch {
-    return String(state.input)
-  }
-}
-
-function toolResultText(part: ToolPart): string {
-  const state = part.state
-  if (state.status !== 'completed' && state.status !== 'error') return ''
-  const content = state.content ?? []
-  return content
-    .map((item) => (item.type === 'text' ? item.text : item.name || item.uri))
-    .join('\n')
-    .trim()
-    .slice(0, 4000)
-}
-
-/** 回合进行中的模型输出属于执行信息；回合结束同一段文本才作为最终答案。 */
-function outputParts(message: MessageV2): TextPart[] {
-  return answerParts(message).filter((part) => part.text.trim().length > 0)
-}
-
 function hasExecInfo(message: MessageV2): boolean {
-  return (
-    execReasoning(message).length > 0
-    || outputParts(message).length > 0
-    || toolParts(message).length > 0
-    || liveCompaction.value !== null
-  )
+  return execReasoning(message).length > 0 || liveCompaction.value !== null
 }
 
 /**
@@ -1476,64 +1427,22 @@ onBeforeUnmount(() => {
                   <span class="v2-exec-name">推理</span>
                   <p>{{ part.text }}</p>
                 </div>
-                <div
-                  v-for="(part, index) in outputParts(message)"
-                  :key="`${message.id}-output-${index}`"
-                  class="v2-exec-output"
-                >
-                  <span class="v2-exec-name">输出</span>
-                  <p>{{ part.text }}</p>
-                </div>
-                <details
-                  v-for="({ part, display }, index) in toolViews(message)"
-                  :key="`${message.id}-tool-${part.id}-${index}`"
-                  class="v2-tool"
-                  :class="part.state.status"
-                >
-                  <summary>
-                    <span class="v2-tool-head">
-                      <span class="v2-tool-direction">{{ display.direction }}</span>
-                      <span class="v2-tool-name">{{ display.label }}</span>
-                      <span class="v2-tool-summary" :title="display.summary">{{ display.summary }}</span>
-                      <span class="v2-tool-state">{{ toolStatusText(part.state.status) }}</span>
-                    </span>
-                  </summary>
-                  <div class="v2-tool-body">
-                    <div v-if="display.changes" class="v2-tool-section">
-                      <span class="v2-tool-label">修改内容</span>
-                      <div class="v2-tool-diff">
-                        <pre class="removed">{{ diffLines(display.changes.before, '-') }}</pre>
-                        <pre class="added">{{ diffLines(display.changes.after, '+') }}</pre>
-                      </div>
-                    </div>
-                    <div class="v2-tool-section">
-                      <span class="v2-tool-label">参数</span>
-                      <pre>{{ toolInputText(part) }}</pre>
-                    </div>
-                    <div v-if="toolResultText(part)" class="v2-tool-section">
-                      <span class="v2-tool-label">结果</span>
-                      <pre>{{ toolResultText(part) }}</pre>
-                    </div>
-                  </div>
-                </details>
               </div>
             </template>
-            <template v-if="!isActiveMessage(message)">
-              <div
-                v-for="(part, index) in answerParts(message)"
-                :key="`${message.id}-text-${index}`"
-                class="v2-bubble assistant"
-              >
-                <MarkdownContent v-if="speakingId !== message.id" :text="part.text" />
-                <template v-else>
-                  <span
-                    v-for="(span, spanIndex) in speakSpans(message, index, part.text)"
-                    :key="spanIndex"
-                    :class="{ 'v2-tts-active': span.active }"
-                  >{{ span.text }}</span>
-                </template>
-              </div>
-            </template>
+            <div
+              v-for="(part, index) in answerParts(message)"
+              :key="`${message.id}-text-${index}`"
+              class="v2-bubble assistant"
+            >
+              <MarkdownContent v-if="speakingId !== message.id" :text="part.text" />
+              <template v-else>
+                <span
+                  v-for="(span, spanIndex) in speakSpans(message, index, part.text)"
+                  :key="spanIndex"
+                  :class="{ 'v2-tts-active': span.active }"
+                >{{ span.text }}</span>
+              </template>
+            </div>
             <div class="v2-message-actions">
               <button class="v2-copy" title="复制完整回复" @click="copyMessage(message)">
                 {{ copiedId === message.id ? '已复制' : '复制' }}
