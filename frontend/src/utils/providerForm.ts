@@ -25,6 +25,17 @@ export const PRESET_GROUP_LABELS: Record<string, string> = {
   custom: '自定义',
 }
 
+export const PRESET_GROUP_ORDER = ['local', 'intl', 'cn', 'custom']
+
+function groupRank(group: string): number {
+  const index = PRESET_GROUP_ORDER.indexOf(group || 'custom')
+  return index < 0 ? PRESET_GROUP_ORDER.length : index
+}
+
+export function sortPresetsByGroup(presets: ProviderPreset[]): ProviderPreset[] {
+  return [...presets].sort((a, b) => groupRank(a.group) - groupRank(b.group))
+}
+
 export function validateProviderForm(
   values: ProviderFormValues,
   isEdit: boolean,
@@ -93,6 +104,7 @@ const CUSTOM_FALLBACK: ProviderPreset = {
 export function presetGroups(presets: ProviderPreset[]): { id: string; label: string }[] {
   const ids = [...new Set(presets.map(p => p.group || 'custom'))]
   if (!ids.includes('custom')) ids.push('custom')
+  ids.sort((a, b) => groupRank(a) - groupRank(b))
   return ids.map(id => ({ id, label: PRESET_GROUP_LABELS[id] || id }))
 }
 

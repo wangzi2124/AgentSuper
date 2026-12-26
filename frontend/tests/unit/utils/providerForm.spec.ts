@@ -4,7 +4,9 @@ import {
   PROVIDER_LABEL_MAX_LEN,
   applyProviderPreset,
   inferProviderPreset,
+  presetGroups,
   presetTypes,
+  sortPresetsByGroup,
   validatePresetForm,
   validateProviderForm,
   type ProviderPresetValues,
@@ -81,6 +83,21 @@ const current: ProviderPresetValues = {
 describe('字典驱动的 Provider 预设', () => {
   it('接口类型从字典读取，不硬编码', () => {
     expect(presetTypes(presets)).toEqual(['openai', 'ollama'])
+  })
+
+  it('本地分组排在字典最前，组内保持原顺序', () => {
+    const ordered = sortPresetsByGroup(presets)
+    expect(ordered.map(p => p.id)).toEqual(['ollama-cloud', 'zhipu', 'custom'])
+    expect(presetGroups(presets).map(g => g.id)).toEqual(['local', 'cn', 'custom'])
+
+    const withLmStudio: ProviderPreset[] = [
+      { ...presets[0] },
+      { ...presets[2] },
+      { id: 'lmstudio', group: 'local', label: 'LM Studio', name: 'lmstudio', type: 'openai', api_base: 'http://localhost:1234/v1', package: 'openai', litellm_prefix: 'openai' },
+      { ...presets[1] },
+    ]
+    expect(sortPresetsByGroup(withLmStudio).map(p => p.id))
+      .toEqual(['lmstudio', 'ollama-cloud', 'zhipu', 'custom'])
   })
 
   it('应用预设自动填前缀/类型/api_base/路由前缀，重复时加后缀', () => {

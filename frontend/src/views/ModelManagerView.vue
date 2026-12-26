@@ -10,6 +10,7 @@ import {
   inferProviderPreset,
   presetGroups,
   presetTypes,
+  sortPresetsByGroup,
   PRESET_GROUP_LABELS,
   validatePresetForm,
   validateProviderForm,
@@ -101,7 +102,7 @@ const providerForm = reactive<{ name: string; label: string; api_base: string; a
 })
 const providerPresetId = ref('')
 const presetQuery = ref('')
-const presetList = computed(() => mm.presets || [])
+const presetList = computed(() => sortPresetsByGroup(mm.presets || []))
 const filteredPresetList = computed(() => {
   const q = presetQuery.value.trim().toLowerCase()
   if (!q) return presetList.value
